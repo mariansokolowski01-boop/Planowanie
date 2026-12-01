@@ -29,6 +29,8 @@ const STORAGE_KEYS = {
   HIDDEN_ORDERS: 'st_gantt_hidden_orders',
 } as const;
 
+const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
+
 function loadHiddenOrders(): string[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.HIDDEN_ORDERS);
@@ -153,6 +155,7 @@ export default function App() {
 
   const lastDateKeyRef = useRef<string>(getLocalDateKey(today));
   const lastSyncTimestampRef = useRef<number>(0);
+  const isSyncingRef = useRef<boolean>(false);
 
   const handleTimeModeChange = (mode: TimeScaleMode) => {
     setTimeMode(mode);
@@ -165,6 +168,8 @@ export default function App() {
   };
 
   const syncFromSheets = useCallback(async (targetConfig: SheetSourcesConfig) => {
+    if (isSyncingRef.current) return;
+
     const hasCurrent = targetConfig.currentUrl.trim().length > 0;
     const hasPrevious = targetConfig.previousUrl.trim().length > 0;
 
@@ -179,6 +184,8 @@ export default function App() {
       return;
     }
 
+    isSyncingRef.current = true;
+    lastSyncTimestampRef.current = Date.now();
     setSyncStatus((prev) => ({ ...prev, isSyncing: true, error: null }));
 
     try {
@@ -211,6 +218,8 @@ export default function App() {
         isSyncing: false,
         error: message,
       }));
+    } finally {
+      isSyncingRef.current = false;
     }
   }, []);
 
@@ -266,11 +275,13 @@ export default function App() {
         return;
       }
 
-      if (reason === 'wake' && (config.currentUrl || config.previousUrl)) {
-        const elapsed = Date.now() - lastSyncTimestampRef.current;
-        if (elapsed > 60_000) {
-          syncFromSheets(config);
-        }
+      const hasSources = Boolean(config.currentUrl || config.previousUrl);
+      const elapsed = Date.now() - lastSyncTimestampRef.current;
+
+      if (reason === 'wake' && hasSources && elapsed > 60_000) {
+        syncFromSheets(config);
+      } else if (reason === 'interval' && hasSources && elapsed >= AUTO_SYNC_INTERVAL_MS) {
+        syncFromSheets(config);
       }
     };
 

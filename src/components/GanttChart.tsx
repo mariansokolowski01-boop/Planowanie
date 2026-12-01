@@ -15,6 +15,7 @@ import {
   formatShortDatePL,
   getISOWeek,
   getMonthYearLabelPL,
+  getPolishHolidayName,
   getStartOfISOWeek,
   getWeekdayShortPL,
   isWeekend,
@@ -77,6 +78,62 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
     const [hovered, setHovered] = useState<HoveredState | null>(null);
     const hasAutoCenteredRef = useRef(false);
 
+    // Persistent resizable base column widths (at 100% scale)
+    const [stBaseW, setStBaseW] = useState<number>(() => {
+      const saved = Number(localStorage.getItem('st_gantt_col_st_width'));
+      return !Number.isNaN(saved) && saved >= 65 && saved <= 260 ? saved : 98;
+    });
+    const [clientBaseW, setClientBaseW] = useState<number>(() => {
+      const saved = Number(localStorage.getItem('st_gantt_col_client_width'));
+      return !Number.isNaN(saved) && saved >= 90 && saved <= 420 ? saved : 176;
+    });
+    const [resizingCol, setResizingCol] = useState<'st' | 'client' | null>(null);
+
+    const startColumnResize = (col: 'st' | 'client', e: React.PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startBaseW = col === 'st' ? stBaseW : clientBaseW;
+      const minW = col === 'st' ? 65 : 90;
+      const maxW = col === 'st' ? 260 : 420;
+      setResizingCol(col);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const deltaBase = (moveEvent.clientX - startX) / viewScale;
+        const nextBase = Math.round(Math.min(maxW, Math.max(minW, startBaseW + deltaBase)));
+        if (col === 'st') {
+          setStBaseW(nextBase);
+        } else {
+          setClientBaseW(nextBase);
+        }
+      };
+
+      const onPointerUp = (upEvent: PointerEvent) => {
+        const deltaBase = (upEvent.clientX - startX) / viewScale;
+        const finalBase = Math.round(Math.min(maxW, Math.max(minW, startBaseW + deltaBase)));
+        localStorage.setItem(
+          col === 'st' ? 'st_gantt_col_st_width' : 'st_gantt_col_client_width',
+          String(finalBase),
+        );
+        setResizingCol(null);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+    };
+
+    const resetColumnWidth = (col: 'st' | 'client') => {
+      if (col === 'st') {
+        setStBaseW(98);
+        localStorage.setItem('st_gantt_col_st_width', '98');
+      } else {
+        setClientBaseW(176);
+        localStorage.setItem('st_gantt_col_client_width', '176');
+      }
+    };
+
     // Scaled geometry metrics (base row height = 27px at 100%)
     const rowHeight = Math.max(18, Math.round(27 * viewScale));
     const fontSize = Math.max(9.5, Number((12 * viewScale).toFixed(1)));
@@ -86,8 +143,8 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
     const headerTotalH = headerRow1H + headerRow2H;
 
     // Left sticky column widths
-    const colStW = Math.round(98 * viewScale);
-    const colClientW = Math.round(176 * viewScale);
+    const colStW = Math.round(stBaseW * viewScale);
+    const colClientW = Math.round(clientBaseW * viewScale);
     const colHideW = Math.round(46 * viewScale);
     const leftPaneWidth = colStW + colClientW + colHideW;
 
@@ -97,10 +154,10 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         ? Math.max(16, Math.round(28 * viewScale))
         : Math.max(5, Math.round(56 * viewScale) / 7);
 
-    // Compute timeline date boundaries
+    // Compute timeline date boundaries strictly from currently visible orders + today
     const { rangeStart, totalDays, daysList, monthSpans, weekSpans } = useMemo(() => {
-      let minDate = addDays(today, -14);
-      let maxDate = addDays(today, 28);
+      let minDate = addDays(today, -3);
+      let maxDate = addDays(today, 14);
 
       for (const order of orders) {
         const candidates = [order.startDate, order.endDate, order.shippingDate];
@@ -111,8 +168,8 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         }
       }
 
-      let start = addDays(minDate, -7);
-      let end = addDays(maxDate, 14);
+      let start = addDays(minDate, -2);
+      let end = addDays(maxDate, 7);
 
       if (timeMode === 'weeks') {
         start = getStartOfISOWeek(start);
@@ -242,16 +299,38 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                 style={{ width: leftPaneWidth, fontSize: smallFontSize }}
               >
                 <div
-                  className="px-2 flex items-center border-r border-slate-300 truncate"
+                  className="relative px-2 flex items-center border-r border-slate-300"
                   style={{ width: colStW }}
                 >
-                  Nr Zlecenia ST
+                  <span className="truncate">Nr Zlecenia ST</span>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Zmień szerokość kolumny Nr Zlecenia ST"
+                    title="Przeciągnij, aby zmienić szerokość (podwójne kliknięcie resetuje)"
+                    onPointerDown={(e) => startColumnResize('st', e)}
+                    onDoubleClick={() => resetColumnWidth('st')}
+                    className={`absolute top-0 right-0 w-1.5 h-full cursor-col-resize translate-x-1/2 z-10 transition-colors ${
+                      resizingCol === 'st' ? 'bg-blue-500/70' : 'hover:bg-blue-400/50'
+                    }`}
+                  />
                 </div>
                 <div
-                  className="px-2 flex items-center border-r border-slate-300 truncate"
+                  className="relative px-2 flex items-center border-r border-slate-300"
                   style={{ width: colClientW }}
                 >
-                  Nazwa firmy
+                  <span className="truncate">Nazwa firmy</span>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Zmień szerokość kolumny Nazwa firmy"
+                    title="Przeciągnij, aby zmienić szerokość (podwójne kliknięcie resetuje)"
+                    onPointerDown={(e) => startColumnResize('client', e)}
+                    onDoubleClick={() => resetColumnWidth('client')}
+                    className={`absolute top-0 right-0 w-1.5 h-full cursor-col-resize translate-x-1/2 z-10 transition-colors ${
+                      resizingCol === 'client' ? 'bg-blue-500/70' : 'hover:bg-blue-400/50'
+                    }`}
+                  />
                 </div>
                 <div
                   className="px-1 flex items-center justify-center truncate"
@@ -287,15 +366,23 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                 <div className="flex" style={{ height: headerRow2H }}>
                   {timeMode === 'days'
                     ? daysList.map((d, idx) => {
-                        const weekend = isWeekend(d);
+                        const holidayName = getPolishHolidayName(d);
+                        const nonWorking = isWeekend(d) || holidayName !== null;
                         const isToday = idx === todayDayIndex;
                         return (
                           <div
                             key={d.getTime()}
+                            title={
+                              holidayName
+                                ? isToday
+                                  ? `Dziś · ${holidayName}`
+                                  : holidayName
+                                : undefined
+                            }
                             className={`border-r border-slate-200 flex flex-col items-center justify-center leading-none font-mono-tabular shrink-0 ${
                               isToday
                                 ? 'bg-red-100 text-red-800 font-bold'
-                                : weekend
+                                : nonWorking
                                   ? 'bg-slate-200/80 text-slate-500'
                                   : 'bg-slate-50 text-slate-700'
                             }`}
@@ -352,7 +439,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
               >
                 {timeMode === 'days'
                   ? daysList.map((d, idx) => {
-                      const weekend = isWeekend(d);
+                      const nonWorking = isWeekend(d) || getPolishHolidayName(d) !== null;
                       const isToday = idx === todayDayIndex;
                       return (
                         <div
@@ -360,7 +447,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                           className={`absolute top-0 bottom-0 border-r ${
                             isToday
                               ? 'bg-red-50/45 border-red-200/70'
-                              : weekend
+                              : nonWorking
                                 ? 'bg-slate-100/85 border-slate-200/80'
                                 : 'border-slate-200/60'
                           }`}

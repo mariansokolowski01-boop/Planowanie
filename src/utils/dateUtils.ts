@@ -57,6 +57,64 @@ export function isWeekend(date: Date): boolean {
   return day === 0 || day === 6;
 }
 
+const holidayCache = new Map<number, Map<string, string>>();
+
+function getEasterSunday(year: number): Date {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+function getPolishHolidayMap(year: number): Map<string, string> {
+  const cached = holidayCache.get(year);
+  if (cached) return cached;
+
+  const map = new Map<string, string>();
+  const put = (month: number, day: number, name: string) => {
+    map.set(getLocalDateKey(new Date(year, month - 1, day)), name);
+  };
+
+  // Święta stałe (Ustawa o dniach wolnych od pracy)
+  put(1, 1, 'Nowy Rok');
+  put(1, 6, 'Święto Trzech Króli');
+  put(5, 1, 'Święto Pracy');
+  put(5, 3, 'Święto Konstytucji 3 Maja');
+  put(8, 15, 'Wniebowzięcie NMP');
+  put(11, 1, 'Wszystkich Świętych');
+  put(11, 11, 'Narodowe Święto Niepodległości');
+  if (year >= 2025) {
+    put(12, 24, 'Wigilia Bożego Narodzenia');
+  }
+  put(12, 25, 'Boże Narodzenie (1. dzień)');
+  put(12, 26, 'Boże Narodzenie (2. dzień)');
+
+  // Święta ruchome zależne od Wielkanocy
+  const easter = getEasterSunday(year);
+  map.set(getLocalDateKey(easter), 'Wielkanoc');
+  map.set(getLocalDateKey(addDays(easter, 1)), 'Poniedziałek Wielkanocny');
+  map.set(getLocalDateKey(addDays(easter, 49)), 'Zielone Świątki');
+  map.set(getLocalDateKey(addDays(easter, 60)), 'Boże Ciało');
+
+  holidayCache.set(year, map);
+  return map;
+}
+
+export function getPolishHolidayName(date: Date): string | null {
+  return getPolishHolidayMap(date.getFullYear()).get(getLocalDateKey(date)) ?? null;
+}
+
 const MONTHS_PL = [
   'Styczeń',
   'Luty',
