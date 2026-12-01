@@ -1,0 +1,6 @@
+{
+  "name": "Harmonogram Produkcji — Gantt",
+  "description": "Kompaktowy harmonogram produkcji w formie poziomego wykresu Gantta (w stylu MS Project) zasilany danymi z Google Sheets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
