@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
 } from 'react';
+import { X } from 'lucide-react';
 import type { ProductionOrder, TimeScaleMode } from '../types/schedule';
 import {
   addDays,
@@ -76,7 +77,19 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
   ) {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const [hovered, setHovered] = useState<HoveredState | null>(null);
+    const [selectedOrder, setSelectedOrder] = useState<ProductionOrder | null>(null);
+    const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+      typeof window !== 'undefined' ? window.innerWidth < 640 : false,
+    );
     const hasAutoCenteredRef = useRef(false);
+
+    useEffect(() => {
+      const onResize = () => {
+        setIsCompactViewport(window.innerWidth < 640);
+      };
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }, []);
 
     // Persistent resizable base column widths (at 100% scale)
     const [stBaseW, setStBaseW] = useState<number>(() => {
@@ -142,10 +155,16 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
     const headerRow2H = Math.max(20, Math.round(25 * viewScale));
     const headerTotalH = headerRow1H + headerRow2H;
 
-    // Left sticky column widths
-    const colStW = Math.round(stBaseW * viewScale);
-    const colClientW = Math.round(clientBaseW * viewScale);
-    const colHideW = Math.round(46 * viewScale);
+    // Left sticky column widths (compact automatically on narrow phone screens < 640px)
+    const colStW = isCompactViewport
+      ? Math.round(Math.min(stBaseW, 74) * viewScale)
+      : Math.round(stBaseW * viewScale);
+    const colClientW = isCompactViewport
+      ? Math.round(Math.min(clientBaseW, 78) * viewScale)
+      : Math.round(clientBaseW * viewScale);
+    const colHideW = isCompactViewport
+      ? Math.round(34 * viewScale)
+      : Math.round(46 * viewScale);
     const leftPaneWidth = colStW + colClientW + colHideW;
 
     // Timeline pixels per calendar day
@@ -264,12 +283,31 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       hasAutoCenteredRef.current = false;
     }, [orders.length, leftPaneWidth, todayLineX]);
 
-    const handleMouseMove = (order: ProductionOrder, e: React.MouseEvent) => {
+    const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+    const handlePointerMove = (order: ProductionOrder, e: React.PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
       setHovered({
         order,
         x: e.clientX,
         y: e.clientY,
       });
+    };
+
+    const handleRowPointerDown = (e: React.PointerEvent) => {
+      pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+
+    const handleRowTap = (order: ProductionOrder, e: React.PointerEvent) => {
+      const start = pointerDownPosRef.current;
+      pointerDownPosRef.current = null;
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+        return;
+      }
+      if (e.pointerType === 'touch' || isCompactViewport) {
+        setHovered(null);
+        setSelectedOrder(order);
+      }
     };
 
     const barHeight = Math.max(12, Math.round(rowHeight * 0.64));
@@ -563,8 +601,10 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                   return (
                     <div
                       key={`${order.sourceLabel}-${order.orderNo}-${rowIdx}`}
-                      onMouseMove={(e) => handleMouseMove(order, e)}
-                      onMouseLeave={() => setHovered(null)}
+                      onPointerDown={handleRowPointerDown}
+                      onPointerMove={(e) => handlePointerMove(order, e)}
+                      onPointerLeave={() => setHovered(null)}
+                      onPointerUp={(e) => handleRowTap(order, e)}
                       className={`group flex items-stretch border-b border-slate-200/90 hover:bg-blue-50/50 transition-colors ${
                         isHidden ? 'opacity-55' : ''
                       }`}
@@ -577,7 +617,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       >
                         {/* Nr Zlecenia ST */}
                         <div
-                          className="px-2 flex items-center border-r border-slate-200 font-mono-tabular font-bold text-slate-900 truncate"
+                          className="px-1.5 sm:px-2 flex items-center border-r border-slate-200 font-mono-tabular font-bold text-slate-900 truncate"
                           style={{ width: colStW }}
                         >
                           <span className="truncate">{order.orderNo}</span>
@@ -585,7 +625,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
 
                         {/* Nazwa firmy */}
                         <div
-                          className="px-2 flex items-center border-r border-slate-200 text-slate-700 truncate"
+                          className="px-1.5 sm:px-2 flex items-center border-r border-slate-200 text-slate-700 truncate"
                           style={{ width: colClientW }}
                         >
                           <span className="truncate">{order.client}</span>
@@ -595,7 +635,9 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                         <div
                           className="flex items-center justify-center shrink-0"
                           style={{ width: colHideW }}
-                          onMouseMove={(e) => e.stopPropagation()}
+                          onPointerMove={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
                         >
                           <input
                             type="checkbox"
@@ -690,8 +732,22 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
           </div>
         </div>
 
-        {/* FLOATING VIEWPORT-SAFE TOOLTIP */}
+        {/* FLOATING VIEWPORT-SAFE TOOLTIP (desktop mouse hover) */}
         {hovered && <OrderTooltip hovered={hovered} today={today} />}
+
+        {/* TOUCH / MOBILE DETAIL SHEET */}
+        {selectedOrder && (
+          <OrderDetailSheet
+            order={selectedOrder}
+            today={today}
+            isHidden={hiddenOrderSet.has(selectedOrder.orderNo)}
+            onToggleHide={() => {
+              onToggleHideOrder(selectedOrder.orderNo);
+              setSelectedOrder(null);
+            }}
+            onClose={() => setSelectedOrder(null)}
+          />
+        )}
       </div>
     );
   },
@@ -781,6 +837,123 @@ function OrderTooltip({ hovered, today }: { hovered: HoveredState; today: Date }
           Uwaga: Data wydania dokumentacji (G) jest późniejsza niż data zakończenia (H).
         </p>
       )}
+    </div>
+  );
+}
+
+function OrderDetailSheet({
+  order,
+  today,
+  isHidden,
+  onToggleHide,
+  onClose,
+}: {
+  order: ProductionOrder;
+  today: Date;
+  isHidden: boolean;
+  onToggleHide: () => void;
+  onClose: () => void;
+}) {
+  let timelinessText = 'Brak daty zakończenia';
+  let timelinessClass = 'text-amber-700 font-semibold';
+
+  if (order.endDate) {
+    const delta = diffDays(today, order.endDate);
+    if (delta > 0) {
+      timelinessText = `W terminie — zostało ${delta} ${delta === 1 ? 'dzień' : 'dni'}`;
+      timelinessClass = 'text-emerald-700 font-semibold';
+    } else if (delta === 0) {
+      timelinessText = 'Termin zakończenia mija dzisiaj';
+      timelinessClass = 'text-emerald-700 font-semibold';
+    } else {
+      const lateDays = Math.abs(delta);
+      timelinessText = `Po terminie: ${lateDays} ${lateDays === 1 ? 'dzień' : 'dni'}`;
+      timelinessClass = 'text-red-700 font-bold';
+    }
+  }
+
+  const isInverted =
+    order.startDate && order.endDate && diffDays(order.startDate, order.endDate) < 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/45 flex items-end sm:items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white border border-slate-300 rounded-md shadow-xl w-full max-w-md p-4 text-xs text-slate-800 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
+          <div className="min-w-0">
+            <div className="font-mono-tabular font-bold text-base text-slate-900">
+              {order.orderNo}
+            </div>
+            <div className="text-slate-600 font-medium truncate">{order.client}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Zamknij szczegóły zlecenia"
+            className="text-slate-400 hover:text-slate-700 p-1 rounded cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {order.description && (
+          <p className="text-xs text-slate-700 leading-relaxed">{order.description}</p>
+        )}
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs font-mono-tabular">
+          <div className="text-slate-500">Wydanie dok. (G):</div>
+          <div className="text-right text-slate-900 font-medium">
+            {order.startDate ? formatDatePL(order.startDate) : 'Brak daty'}
+          </div>
+
+          <div className="text-slate-500">Zakończenie (H):</div>
+          <div className="text-right text-slate-900 font-medium">
+            {order.endDate ? formatDatePL(order.endDate) : 'Brak daty'}
+          </div>
+
+          <div className="text-slate-500">Wysyłka plan. (R):</div>
+          <div className="text-right text-amber-800 font-semibold">
+            {order.shippingDate
+              ? formatDatePL(order.shippingDate)
+              : order.rawShippingDate || 'Brak'}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+          <span className="text-slate-500">Terminowość:</span>
+          <span className={timelinessClass}>{timelinessText}</span>
+        </div>
+
+        {isInverted && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+            Uwaga: Data wydania dokumentacji (G) jest późniejsza niż data zakończenia (H).
+          </p>
+        )}
+
+        <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onToggleHide}
+            className="h-8 px-3 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded cursor-pointer"
+          >
+            {isHidden ? 'Przywróć na wykres' : 'Ukryj zlecenie'}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded cursor-pointer"
+          >
+            Zamknij
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
