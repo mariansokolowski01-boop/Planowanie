@@ -65,12 +65,6 @@ export function Toolbar({
               </span>
             </>
           )}
-          {syncStatus.isDemoMode && (
-            <>
-              <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="text-amber-700 font-medium">Dane przykładowe</span>
-            </>
-          )}
         </div>
 
         <div className="relative flex items-center ml-1">
@@ -225,9 +219,9 @@ export function Toolbar({
           </button>
           <span
             className="text-[11px] font-mono-tabular text-slate-500 whitespace-nowrap"
-            title={syncStatus.lastSyncAt ? `Ostatnia synchronizacja: ${formatTimePL(syncStatus.lastSyncAt)}` : 'Brak synchronizacji'}
+            title={syncStatus.lastSyncAt ? `Ostatnia synchronizacja: ${formatTimePL(syncStatus.lastSyncAt)}` : 'Synchronizacja'}
           >
-            {syncStatus.lastSyncAt ? formatTimePL(syncStatus.lastSyncAt) : 'Demo'}
+            {syncStatus.lastSyncAt ? formatTimePL(syncStatus.lastSyncAt) : '—'}
           </span>
         </div>
       </div>

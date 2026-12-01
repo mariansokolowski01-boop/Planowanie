@@ -3,16 +3,12 @@ import { CalendarPlus, X } from 'lucide-react';
 
 interface NewYearModalProps {
   currentYear: number;
-  previousSavedYear: number;
-  existingCurrentUrl: string;
   onConfirmNewYearUrl: (newCurrentUrl: string) => void;
   onLater: () => void;
 }
 
 export function NewYearModal({
   currentYear,
-  previousSavedYear,
-  existingCurrentUrl,
   onConfirmNewYearUrl,
   onLater,
 }: NewYearModalProps) {
@@ -36,13 +32,13 @@ export function NewYearModal({
           <div className="flex items-center gap-2">
             <CalendarPlus className="w-4 h-4 text-amber-700" />
             <h2 id="new-year-modal-title" className="text-sm font-bold text-slate-900">
-              Nowy rok kalendarzowy ({currentYear}) — Plan Produkcji
+              Nowy rok ({currentYear}) — Plan Produkcji
             </h2>
           </div>
           <button
             type="button"
             onClick={onLater}
-            aria-label="Przypomnij później"
+            aria-label="Zamknij"
             className="text-slate-400 hover:text-slate-700 p-1 rounded cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -51,20 +47,12 @@ export function NewYearModal({
 
         <form onSubmit={handleSubmit} className="p-4 space-y-3 text-xs">
           <p className="text-slate-700 leading-relaxed">
-            Wykryto zmianę roku z <strong>{previousSavedYear}</strong> na <strong>{currentYear}</strong>.
-            Wklej link do nowego arkusza <strong>Plan Produkcji {currentYear}</strong>.
+            Poprzedni arkusz został automatycznie przeniesiony do pola <strong>Poprzedni Plan Produkcji</strong> i pozostaje aktywny. Wklej link do arkusza na rok <strong>{currentYear}</strong>.
           </p>
-
-          {existingCurrentUrl && (
-            <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded p-2.5">
-              Dotychczasowy arkusz zostanie automatycznie zachowany jako <strong>Poprzedni Plan Produkcji</strong>,
-              dzięki czemu otwarte zlecenia z przełomu roku nie znikną z harmonogramu.
-            </p>
-          )}
 
           <div className="space-y-1">
             <label htmlFor="new-year-sheet-url" className="block font-semibold text-slate-800">
-              Link do Planu Produkcji {currentYear} (Google Sheets)
+              Bieżący Plan Produkcji {currentYear} (URL)
             </label>
             <input
               id="new-year-sheet-url"
@@ -72,7 +60,7 @@ export function NewYearModal({
               required
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
-              placeholder="https://docs.google.com/spreadsheets/d/.../edit?gid=..."
+              placeholder="https://docs.google.com/spreadsheets/d/..."
               className="w-full h-8 px-2.5 text-xs font-mono-tabular border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-slate-600"
             />
           </div>

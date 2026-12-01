@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
-import type {
-  ProductionOrder,
-  SheetSourcesConfig,
-  SyncStatus,
-  TimeScaleMode,
+import {
+  DEFAULT_SHEET_URL,
+  type ProductionOrder,
+  type SheetSourcesConfig,
+  type SyncStatus,
+  type TimeScaleMode,
 } from './types/schedule';
-import { getSampleOrders } from './data/sampleData';
 import {
   fetchSheetCsv,
   mergeProductionOrders,
@@ -44,39 +44,68 @@ function loadInitialConfig(): {
   config: SheetSourcesConfig;
   shouldPromptNewYear: boolean;
   currentYear: number;
-  previousSavedYear: number;
 } {
   const currentYear = new Date().getFullYear();
-  const currentUrl = localStorage.getItem(STORAGE_KEYS.CURRENT_URL) || '';
-  const previousUrl = localStorage.getItem(STORAGE_KEYS.PREVIOUS_URL) || '';
+  const storedCurrent = localStorage.getItem(STORAGE_KEYS.CURRENT_URL);
+  const storedPrevious = localStorage.getItem(STORAGE_KEYS.PREVIOUS_URL);
   const rawSavedYear = localStorage.getItem(STORAGE_KEYS.SAVED_YEAR);
   const rawUpdatedFor = localStorage.getItem(STORAGE_KEYS.YEAR_UPDATED_FOR);
 
   const savedYear = rawSavedYear ? Number(rawSavedYear) : null;
-  const yearUpdatedFor = rawUpdatedFor ? Number(rawUpdatedFor) : null;
+  let yearUpdatedFor = rawUpdatedFor ? Number(rawUpdatedFor) : null;
 
-  // Detect calendar year rollover:
-  // If user previously ran the app in an earlier year and hasn't added the new year's link yet, prompt!
-  const isNewCalendarYear =
-    savedYear !== null &&
-    !Number.isNaN(savedYear) &&
-    currentYear > savedYear &&
-    yearUpdatedFor !== currentYear;
+  // First-ever launch: seed directly with the real default Google Sheet URL
+  if (storedCurrent === null && storedPrevious === null) {
+    localStorage.setItem(STORAGE_KEYS.CURRENT_URL, DEFAULT_SHEET_URL);
+    localStorage.setItem(STORAGE_KEYS.PREVIOUS_URL, '');
+    localStorage.setItem(STORAGE_KEYS.SAVED_YEAR, String(currentYear));
+    localStorage.setItem(STORAGE_KEYS.YEAR_UPDATED_FOR, String(currentYear));
 
-  if (savedYear === null) {
+    return {
+      config: {
+        currentUrl: DEFAULT_SHEET_URL,
+        previousUrl: '',
+        savedYear: currentYear,
+        yearUpdatedFor: currentYear,
+      },
+      shouldPromptNewYear: false,
+      currentYear,
+    };
+  }
+
+  let currentUrl = storedCurrent ?? '';
+  let previousUrl = storedPrevious ?? '';
+
+  // Automatic year-rollover rotation:
+  // Move last year's currentUrl into previousUrl and clear currentUrl for the new year.
+  // While currentUrl remains empty, previousUrl acts as the active base sheet so the schedule keeps working.
+  if (savedYear !== null && !Number.isNaN(savedYear) && currentYear > savedYear) {
+    if (currentUrl) {
+      previousUrl = currentUrl;
+      currentUrl = '';
+      localStorage.setItem(STORAGE_KEYS.CURRENT_URL, '');
+      localStorage.setItem(STORAGE_KEYS.PREVIOUS_URL, previousUrl);
+    }
+    localStorage.setItem(STORAGE_KEYS.SAVED_YEAR, String(currentYear));
+  } else if (savedYear === null) {
     localStorage.setItem(STORAGE_KEYS.SAVED_YEAR, String(currentYear));
   }
+
+  if (yearUpdatedFor !== null && Number.isNaN(yearUpdatedFor)) {
+    yearUpdatedFor = null;
+  }
+
+  const shouldPromptNewYear = yearUpdatedFor !== currentYear && !currentUrl;
 
   return {
     config: {
       currentUrl,
       previousUrl,
-      savedYear: savedYear ?? currentYear,
+      savedYear: currentYear,
       yearUpdatedFor,
     },
-    shouldPromptNewYear: isNewCalendarYear,
+    shouldPromptNewYear,
     currentYear,
-    previousSavedYear: savedYear ?? currentYear,
   };
 }
 
@@ -85,7 +114,7 @@ export default function App() {
   const ganttRef = useRef<GanttChartHandle>(null);
 
   const [config, setConfig] = useState<SheetSourcesConfig>(initialRef.current.config);
-  const [orders, setOrders] = useState<ProductionOrder[]>(() => getSampleOrders());
+  const [orders, setOrders] = useState<ProductionOrder[]>([]);
   const [today, setToday] = useState<Date>(() => getTodayMidnight());
   const [searchQuery, setSearchQuery] = useState('');
   const [hiddenOrderNos, setHiddenOrderNos] = useState<string[]>(() => loadHiddenOrders());
@@ -105,20 +134,20 @@ export default function App() {
   const [showNewYearModal, setShowNewYearModal] = useState(
     initialRef.current.shouldPromptNewYear,
   );
-  const [newYearPromptMeta, setNewYearPromptMeta] = useState({
-    currentYear: initialRef.current.currentYear,
-    previousSavedYear: initialRef.current.previousSavedYear,
-  });
+  const [newYearPromptYear, setNewYearPromptYear] = useState(
+    initialRef.current.currentYear,
+  );
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
-    isSyncing: false,
+    isSyncing: Boolean(
+      initialRef.current.config.currentUrl || initialRef.current.config.previousUrl,
+    ),
     lastSyncAt: null,
     error: null,
-    isDemoMode: !initialRef.current.config.currentUrl && !initialRef.current.config.previousUrl,
     counts: {
       current: 0,
       previous: 0,
-      total: orders.length,
+      total: 0,
     },
   });
 
@@ -135,72 +164,63 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.VIEW_SCALE, String(scale));
   };
 
-  const syncFromSheets = useCallback(
-    async (targetConfig: SheetSourcesConfig) => {
-      const hasCurrent = targetConfig.currentUrl.trim().length > 0;
-      const hasPrevious = targetConfig.previousUrl.trim().length > 0;
+  const syncFromSheets = useCallback(async (targetConfig: SheetSourcesConfig) => {
+    const hasCurrent = targetConfig.currentUrl.trim().length > 0;
+    const hasPrevious = targetConfig.previousUrl.trim().length > 0;
 
-      if (!hasCurrent && !hasPrevious) {
-        const sample = getSampleOrders();
-        setOrders(sample);
-        setSyncStatus({
-          isSyncing: false,
-          lastSyncAt: null,
-          error: null,
-          isDemoMode: true,
-          counts: { current: 0, previous: 0, total: sample.length },
-        });
-        return;
-      }
-
-      setSyncStatus((prev) => ({ ...prev, isSyncing: true, error: null }));
-
-      try {
-        const [prevCsv, currCsv] = await Promise.all([
-          hasPrevious ? fetchSheetCsv(targetConfig.previousUrl) : Promise.resolve(''),
-          hasCurrent ? fetchSheetCsv(targetConfig.currentUrl) : Promise.resolve(''),
-        ]);
-
-        const prevOrders = prevCsv ? parseProductionOrdersFromCsv(prevCsv, 'previous') : [];
-        const currOrders = currCsv ? parseProductionOrdersFromCsv(currCsv, 'current') : [];
-        const merged = mergeProductionOrders(prevOrders, currOrders);
-
-        lastSyncTimestampRef.current = Date.now();
-        setOrders(merged);
-        setSyncStatus({
-          isSyncing: false,
-          lastSyncAt: new Date(),
-          error: null,
-          isDemoMode: false,
-          counts: {
-            current: currOrders.length,
-            previous: prevOrders.length,
-            total: merged.length,
-          },
-        });
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Nie udało się pobrać danych z arkusza.';
-        setSyncStatus((prev) => ({
-          ...prev,
-          isSyncing: false,
-          error: message,
-        }));
-      }
-    },
-    [],
-  );
-
-  // Initial fetch on mount if URLs exist in localStorage
-  useEffect(() => {
-    if (config.currentUrl || config.previousUrl) {
-      syncFromSheets(config);
+    if (!hasCurrent && !hasPrevious) {
+      setOrders([]);
+      setSyncStatus({
+        isSyncing: false,
+        lastSyncAt: null,
+        error: 'Brak skonfigurowanego linku do arkusza Google Sheets.',
+        counts: { current: 0, previous: 0, total: 0 },
+      });
+      return;
     }
-    // Only run on mount; subsequent config updates call syncFromSheets directly
+
+    setSyncStatus((prev) => ({ ...prev, isSyncing: true, error: null }));
+
+    try {
+      const [prevCsv, currCsv] = await Promise.all([
+        hasPrevious ? fetchSheetCsv(targetConfig.previousUrl) : Promise.resolve(''),
+        hasCurrent ? fetchSheetCsv(targetConfig.currentUrl) : Promise.resolve(''),
+      ]);
+
+      const prevOrders = prevCsv ? parseProductionOrdersFromCsv(prevCsv, 'previous') : [];
+      const currOrders = currCsv ? parseProductionOrdersFromCsv(currCsv, 'current') : [];
+      const merged = mergeProductionOrders(prevOrders, currOrders);
+
+      lastSyncTimestampRef.current = Date.now();
+      setOrders(merged);
+      setSyncStatus({
+        isSyncing: false,
+        lastSyncAt: new Date(),
+        error: null,
+        counts: {
+          current: currOrders.length,
+          previous: prevOrders.length,
+          total: merged.length,
+        },
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Nie udało się pobrać danych z arkusza.';
+      setSyncStatus((prev) => ({
+        ...prev,
+        isSyncing: false,
+        error: message,
+      }));
+    }
+  }, []);
+
+  // Immediate live fetch on startup
+  useEffect(() => {
+    syncFromSheets(config);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Check for date rollover, computer wake-up (visibilitychange / focus), and 60s interval
+  // Date rollover, midnight year rollover, wake-up (visibilitychange / focus), and 60s interval
   useEffect(() => {
     const checkDateAndWakeUp = (reason: 'interval' | 'wake') => {
       const nowMidnight = getTodayMidnight();
@@ -213,23 +233,39 @@ export default function App() {
         lastDateKeyRef.current = nowKey;
         setToday(nowMidnight);
 
-        // Also detect calendar year rollover if app stayed open overnight into Jan 1
-        if (nextYear > prevYear && config.yearUpdatedFor !== nextYear) {
-          setNewYearPromptMeta({
-            currentYear: nextYear,
-            previousSavedYear: prevYear,
-          });
-          setShowNewYearModal(true);
+        let effectiveConfig = config;
+
+        // If app stayed open across Dec 31 -> Jan 1, automatically move currentUrl to previousUrl
+        if (nextYear > prevYear) {
+          const rotatedPrevious = config.currentUrl || config.previousUrl;
+          const clearedCurrent = config.currentUrl ? '' : config.currentUrl;
+
+          if (config.currentUrl) {
+            localStorage.setItem(STORAGE_KEYS.CURRENT_URL, '');
+            localStorage.setItem(STORAGE_KEYS.PREVIOUS_URL, rotatedPrevious);
+          }
+          localStorage.setItem(STORAGE_KEYS.SAVED_YEAR, String(nextYear));
+
+          effectiveConfig = {
+            currentUrl: clearedCurrent,
+            previousUrl: rotatedPrevious,
+            savedYear: nextYear,
+            yearUpdatedFor: config.yearUpdatedFor,
+          };
+          setConfig(effectiveConfig);
+
+          if (config.yearUpdatedFor !== nextYear) {
+            setNewYearPromptYear(nextYear);
+            setShowNewYearModal(true);
+          }
         }
 
-        // Day changed (e.g. slept overnight & woke next morning) -> force fresh fetch immediately
-        if (config.currentUrl || config.previousUrl) {
-          syncFromSheets(config);
+        if (effectiveConfig.currentUrl || effectiveConfig.previousUrl) {
+          syncFromSheets(effectiveConfig);
         }
         return;
       }
 
-      // On tab focus / wake-up during the same day, refresh if > 60s since last sync
       if (reason === 'wake' && (config.currentUrl || config.previousUrl)) {
         const elapsed = Date.now() - lastSyncTimestampRef.current;
         if (elapsed > 60_000) {
@@ -262,7 +298,6 @@ export default function App() {
     };
   }, [config, syncFromSheets]);
 
-  // Close modals on Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -295,36 +330,19 @@ export default function App() {
     syncFromSheets(nextConfig);
   };
 
-  const handleUseDemoData = () => {
-    const currentYear = new Date().getFullYear();
-    localStorage.removeItem(STORAGE_KEYS.CURRENT_URL);
-    localStorage.removeItem(STORAGE_KEYS.PREVIOUS_URL);
-    localStorage.setItem(STORAGE_KEYS.SAVED_YEAR, String(currentYear));
-
-    const nextConfig: SheetSourcesConfig = {
-      currentUrl: '',
-      previousUrl: '',
-      savedYear: currentYear,
-      yearUpdatedFor: null,
-    };
-    setConfig(nextConfig);
-    setShowSourcesModal(false);
-    syncFromSheets(nextConfig);
-  };
-
   const handleConfirmNewYearUrl = (newCurrentUrl: string) => {
     const currentYear = new Date().getFullYear();
-    // Move existing current sheet to previousUrl so year-end orders remain visible
-    const rotatedPreviousUrl = config.currentUrl || config.previousUrl;
+    // previousUrl already holds the rotated previous year's sheet (or keep existing fallback)
+    const keptPreviousUrl = config.previousUrl || config.currentUrl;
 
     localStorage.setItem(STORAGE_KEYS.CURRENT_URL, newCurrentUrl);
-    localStorage.setItem(STORAGE_KEYS.PREVIOUS_URL, rotatedPreviousUrl);
+    localStorage.setItem(STORAGE_KEYS.PREVIOUS_URL, keptPreviousUrl);
     localStorage.setItem(STORAGE_KEYS.SAVED_YEAR, String(currentYear));
     localStorage.setItem(STORAGE_KEYS.YEAR_UPDATED_FOR, String(currentYear));
 
     const nextConfig: SheetSourcesConfig = {
       currentUrl: newCurrentUrl,
-      previousUrl: rotatedPreviousUrl,
+      previousUrl: keptPreviousUrl,
       savedYear: currentYear,
       yearUpdatedFor: currentYear,
     };
@@ -335,7 +353,7 @@ export default function App() {
   };
 
   const handleNewYearLater = () => {
-    // Keep working on existing sheet; do not mark yearUpdatedFor so next launch reminds again
+    // Keep working seamlessly on previousUrl; next launch reminds until a new currentUrl is provided
     setShowNewYearModal(false);
   };
 
@@ -431,6 +449,7 @@ export default function App() {
         timeMode={timeMode}
         viewScale={viewScale}
         searchQuery={searchQuery}
+        isSyncing={syncStatus.isSyncing}
         hiddenOrderSet={hiddenOrderSet}
         onToggleHideOrder={handleToggleHideOrder}
         onClearSearch={() => setSearchQuery('')}
@@ -441,16 +460,13 @@ export default function App() {
         <SourcesModal
           config={config}
           onSave={handleSaveSources}
-          onUseDemoData={handleUseDemoData}
           onClose={() => setShowSourcesModal(false)}
         />
       )}
 
       {showNewYearModal && (
         <NewYearModal
-          currentYear={newYearPromptMeta.currentYear}
-          previousSavedYear={newYearPromptMeta.previousSavedYear}
-          existingCurrentUrl={config.currentUrl}
+          currentYear={newYearPromptYear}
           onConfirmNewYearUrl={handleConfirmNewYearUrl}
           onLater={handleNewYearLater}
         />

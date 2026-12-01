@@ -30,6 +30,7 @@ interface GanttChartProps {
   timeMode: TimeScaleMode;
   viewScale: number;
   searchQuery: string;
+  isSyncing: boolean;
   hiddenOrderSet: Set<string>;
   onToggleHideOrder: (orderNo: string) => void;
   onClearSearch: () => void;
@@ -64,6 +65,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       timeMode,
       viewScale,
       searchQuery,
+      isSyncing,
       hiddenOrderSet,
       onToggleHideOrder,
       onClearSearch,
@@ -391,41 +393,49 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                 )}
               </div>
 
-              {/* Empty state when filtered or no "produkcja" orders */}
+              {/* Loading or Empty state */}
               {orders.length === 0 ? (
-                <div className="py-12 px-6 flex items-center justify-start">
-                  <div className="sticky left-6 bg-white border border-slate-200 rounded p-4 max-w-md text-xs text-slate-600 space-y-2">
-                    <p className="font-semibold text-slate-900">
-                      {searchQuery
-                        ? `Brak zleceń pasujących do „${searchQuery}”`
-                        : 'Brak aktywnych zleceń ze statusem „produkcja”'}
-                    </p>
-                    <p>
-                      {searchQuery
-                        ? 'Zmień frazę wyszukiwania lub wyczyść filtr, aby zobaczyć wszystkie zlecenia.'
-                        : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets lub upewnij się, że w kolumnie O znajdują się pozycje ze statusem „produkcja”.'}
-                    </p>
-                    <div className="pt-1 flex gap-2">
-                      {searchQuery ? (
-                        <button
-                          type="button"
-                          onClick={onClearSearch}
-                          className="px-3 py-1.5 bg-slate-900 text-white font-semibold rounded cursor-pointer"
-                        >
-                          Wyczyść filtr
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={onOpenSources}
-                          className="px-3 py-1.5 bg-slate-900 text-white font-semibold rounded cursor-pointer"
-                        >
-                          Sprawdź źródła danych
-                        </button>
-                      )}
+                isSyncing ? (
+                  <div className="py-12 px-6 flex items-center justify-start">
+                    <div className="sticky left-6 bg-white border border-slate-200 rounded p-4 text-xs text-slate-600">
+                      Pobieranie harmonogramu z Google Sheets...
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="py-12 px-6 flex items-center justify-start">
+                    <div className="sticky left-6 bg-white border border-slate-200 rounded p-4 max-w-md text-xs text-slate-600 space-y-2">
+                      <p className="font-semibold text-slate-900">
+                        {searchQuery
+                          ? `Brak zleceń pasujących do „${searchQuery}”`
+                          : 'Brak aktywnych zleceń ze statusem „produkcja”'}
+                      </p>
+                      <p>
+                        {searchQuery
+                          ? 'Zmień frazę wyszukiwania lub wyczyść filtr, aby zobaczyć wszystkie zlecenia.'
+                          : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets.'}
+                      </p>
+                      <div className="pt-1 flex gap-2">
+                        {searchQuery ? (
+                          <button
+                            type="button"
+                            onClick={onClearSearch}
+                            className="px-3 py-1.5 bg-slate-900 text-white font-semibold rounded cursor-pointer"
+                          >
+                            Wyczyść filtr
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={onOpenSources}
+                            className="px-3 py-1.5 bg-slate-900 text-white font-semibold rounded cursor-pointer"
+                          >
+                            Źródła danych
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )
               ) : (
                 orders.map((order, rowIdx) => {
                   const isEven = rowIdx % 2 === 0;
