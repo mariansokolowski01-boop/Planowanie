@@ -7,8 +7,13 @@ import {
   useCallback,
   useEffect,
 } from 'react';
-import { X } from 'lucide-react';
-import type { ProductionOrder, TimeScaleMode } from '../types/schedule';
+import { ArrowDown, ArrowUp, ArrowUpDown, X } from 'lucide-react';
+import type {
+  ProductionOrder,
+  SortField,
+  SortState,
+  TimeScaleMode,
+} from '../types/schedule';
 import {
   addDays,
   diffDays,
@@ -21,6 +26,7 @@ import {
   getWeekdayShortPL,
   isWeekend,
 } from '../utils/dateUtils';
+import { formatWeightKgPL } from '../utils/csvParser';
 
 export interface GanttChartHandle {
   scrollToToday: () => void;
@@ -32,6 +38,9 @@ interface GanttChartProps {
   timeMode: TimeScaleMode;
   viewScale: number;
   searchQuery: string;
+  transportEnabled: boolean;
+  sortState: SortState;
+  onSortChange: (next: SortState) => void;
   isSyncing: boolean;
   hiddenOrderSet: Set<string>;
   onToggleHideOrder: (orderNo: string) => void;
@@ -43,6 +52,12 @@ interface HoveredState {
   order: ProductionOrder;
   x: number;
   y: number;
+}
+
+interface SortMenuState {
+  field: Exclude<SortField, 'sheet'>;
+  left: number;
+  top: number;
 }
 
 interface MonthSpan {
@@ -67,6 +82,9 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       timeMode,
       viewScale,
       searchQuery,
+      transportEnabled,
+      sortState,
+      onSortChange,
       isSyncing,
       hiddenOrderSet,
       onToggleHideOrder,
@@ -78,6 +96,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const [hovered, setHovered] = useState<HoveredState | null>(null);
     const [selectedOrder, setSelectedOrder] = useState<ProductionOrder | null>(null);
+    const [sortMenu, setSortMenu] = useState<SortMenuState | null>(null);
     const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
       typeof window !== 'undefined' ? window.innerWidth < 640 : false,
     );
@@ -91,6 +110,21 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       return () => window.removeEventListener('resize', onResize);
     }, []);
 
+    // Close sort menu on click outside or Escape
+    useEffect(() => {
+      if (!sortMenu) return;
+      const close = () => setSortMenu(null);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setSortMenu(null);
+      };
+      window.addEventListener('pointerdown', close);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        window.removeEventListener('pointerdown', close);
+        window.removeEventListener('keydown', onKey);
+      };
+    }, [sortMenu]);
+
     // Persistent resizable base column widths (at 100% scale)
     const [stBaseW, setStBaseW] = useState<number>(() => {
       const saved = Number(localStorage.getItem('st_gantt_col_st_width'));
@@ -98,17 +132,22 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
     });
     const [clientBaseW, setClientBaseW] = useState<number>(() => {
       const saved = Number(localStorage.getItem('st_gantt_col_client_width'));
-      return !Number.isNaN(saved) && saved >= 90 && saved <= 420 ? saved : 176;
+      return !Number.isNaN(saved) && saved >= 90 && saved <= 420 ? saved : 168;
     });
-    const [resizingCol, setResizingCol] = useState<'st' | 'client' | null>(null);
+    const [weightBaseW, setWeightBaseW] = useState<number>(() => {
+      const saved = Number(localStorage.getItem('st_gantt_col_weight_width'));
+      return !Number.isNaN(saved) && saved >= 56 && saved <= 160 ? saved : 78;
+    });
+    const [resizingCol, setResizingCol] = useState<'st' | 'client' | 'weight' | null>(null);
 
-    const startColumnResize = (col: 'st' | 'client', e: React.PointerEvent) => {
+    const startColumnResize = (col: 'st' | 'client' | 'weight', e: React.PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
       const startX = e.clientX;
-      const startBaseW = col === 'st' ? stBaseW : clientBaseW;
-      const minW = col === 'st' ? 65 : 90;
-      const maxW = col === 'st' ? 260 : 420;
+      const startBaseW =
+        col === 'st' ? stBaseW : col === 'client' ? clientBaseW : weightBaseW;
+      const minW = col === 'st' ? 65 : col === 'client' ? 90 : 56;
+      const maxW = col === 'st' ? 260 : col === 'client' ? 420 : 160;
       setResizingCol(col);
 
       const onPointerMove = (moveEvent: PointerEvent) => {
@@ -116,18 +155,23 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         const nextBase = Math.round(Math.min(maxW, Math.max(minW, startBaseW + deltaBase)));
         if (col === 'st') {
           setStBaseW(nextBase);
-        } else {
+        } else if (col === 'client') {
           setClientBaseW(nextBase);
+        } else {
+          setWeightBaseW(nextBase);
         }
       };
 
       const onPointerUp = (upEvent: PointerEvent) => {
         const deltaBase = (upEvent.clientX - startX) / viewScale;
         const finalBase = Math.round(Math.min(maxW, Math.max(minW, startBaseW + deltaBase)));
-        localStorage.setItem(
-          col === 'st' ? 'st_gantt_col_st_width' : 'st_gantt_col_client_width',
-          String(finalBase),
-        );
+        const storageKey =
+          col === 'st'
+            ? 'st_gantt_col_st_width'
+            : col === 'client'
+              ? 'st_gantt_col_client_width'
+              : 'st_gantt_col_weight_width';
+        localStorage.setItem(storageKey, String(finalBase));
         setResizingCol(null);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
@@ -137,13 +181,16 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       window.addEventListener('pointerup', onPointerUp);
     };
 
-    const resetColumnWidth = (col: 'st' | 'client') => {
+    const resetColumnWidth = (col: 'st' | 'client' | 'weight') => {
       if (col === 'st') {
         setStBaseW(98);
         localStorage.setItem('st_gantt_col_st_width', '98');
+      } else if (col === 'client') {
+        setClientBaseW(168);
+        localStorage.setItem('st_gantt_col_client_width', '168');
       } else {
-        setClientBaseW(176);
-        localStorage.setItem('st_gantt_col_client_width', '176');
+        setWeightBaseW(78);
+        localStorage.setItem('st_gantt_col_weight_width', '78');
       }
     };
 
@@ -157,21 +204,24 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
 
     // Left sticky column widths (compact automatically on narrow phone screens < 640px)
     const colStW = isCompactViewport
-      ? Math.round(Math.min(stBaseW, 74) * viewScale)
+      ? Math.round(Math.min(stBaseW, 70) * viewScale)
       : Math.round(stBaseW * viewScale);
     const colClientW = isCompactViewport
-      ? Math.round(Math.min(clientBaseW, 78) * viewScale)
+      ? Math.round(Math.min(clientBaseW, 74) * viewScale)
       : Math.round(clientBaseW * viewScale);
+    const colWeightW = isCompactViewport
+      ? Math.round(Math.min(weightBaseW, 54) * viewScale)
+      : Math.round(weightBaseW * viewScale);
     const colHideW = isCompactViewport
-      ? Math.round(34 * viewScale)
-      : Math.round(46 * viewScale);
-    const leftPaneWidth = colStW + colClientW + colHideW;
+      ? Math.round(32 * viewScale)
+      : Math.round(44 * viewScale);
+    const leftPaneWidth = colStW + colClientW + colWeightW + colHideW;
 
     // Timeline pixels per calendar day
     const dayPx =
       timeMode === 'days'
         ? Math.max(16, Math.round(28 * viewScale))
-        : Math.max(5, Math.round(56 * viewScale) / 7);
+        : Math.max(8, Math.round(91 * viewScale) / 7);
 
     // Compute timeline date boundaries strictly from currently visible orders + today
     const { rangeStart, totalDays, daysList, monthSpans, weekSpans } = useMemo(() => {
@@ -179,7 +229,12 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       let maxDate = addDays(today, 14);
 
       for (const order of orders) {
-        const candidates = [order.startDate, order.endDate, order.shippingDate];
+        const candidates = [
+          order.startDate,
+          order.endDate,
+          order.shippingDate,
+          transportEnabled ? order.actualShippingDate : null,
+        ];
         for (const d of candidates) {
           if (!d) continue;
           if (diffDays(minDate, d) < 0) minDate = d;
@@ -188,7 +243,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       }
 
       let start = addDays(minDate, -2);
-      let end = addDays(maxDate, 7);
+      let end = addDays(maxDate, 21);
 
       if (timeMode === 'weeks') {
         start = getStartOfISOWeek(start);
@@ -202,7 +257,6 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         days.push(addDays(start, i));
       }
 
-      // Group into month spans for header row 1
       const months: MonthSpan[] = [];
       for (const d of days) {
         const key = `${d.getFullYear()}-${d.getMonth()}`;
@@ -218,7 +272,6 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         }
       }
 
-      // Group into ISO weeks for week header mode
       const weeks: WeekSpan[] = [];
       for (const d of days) {
         const weekStart = getStartOfISOWeek(d);
@@ -245,11 +298,10 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         monthSpans: months,
         weekSpans: weeks,
       };
-    }, [orders, today, timeMode]);
+    }, [orders, today, timeMode, transportEnabled]);
 
     const timelineWidth = totalDays * dayPx;
     const todayDayIndex = diffDays(rangeStart, today);
-    // Center of today's column so `today === endDate` stays inside `[start, end+1]` and `today > endDate` crosses past right edge
     const todayLineX = (todayDayIndex + 0.5) * dayPx;
 
     const scrollToToday = useCallback(() => {
@@ -262,7 +314,6 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
 
     useImperativeHandle(ref, () => ({ scrollToToday }), [scrollToToday]);
 
-    // Auto-center near today on initial mount and whenever switching Days / Weeks
     useEffect(() => {
       const el = scrollContainerRef.current;
       if (!el) return;
@@ -272,7 +323,6 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       hasAutoCenteredRef.current = true;
     }, [timeMode]);
 
-    // Ensure initial load centers even if data loads asynchronously right after mount
     useEffect(() => {
       if (!hasAutoCenteredRef.current || orders.length === 0) return;
       const el = scrollContainerRef.current;
@@ -310,6 +360,39 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       }
     };
 
+    const openSortMenu = (
+      field: Exclude<SortField, 'sheet'>,
+      e: React.MouseEvent<HTMLButtonElement>,
+    ) => {
+      e.stopPropagation();
+      if (sortMenu?.field === field) {
+        setSortMenu(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const menuW = 200;
+      const left = Math.min(
+        Math.max(8, rect.left),
+        (typeof window !== 'undefined' ? window.innerWidth : 1200) - menuW - 8,
+      );
+      setSortMenu({
+        field,
+        left,
+        top: rect.bottom + 4,
+      });
+    };
+
+    const renderSortIcon = (field: Exclude<SortField, 'sheet'>) => {
+      if (sortState.field !== field) {
+        return <ArrowUpDown className="w-3 h-3 text-slate-400" />;
+      }
+      return sortState.direction === 'asc' ? (
+        <ArrowUp className="w-3 h-3 text-blue-700" />
+      ) : (
+        <ArrowDown className="w-3 h-3 text-blue-700" />
+      );
+    };
+
     const barHeight = Math.max(12, Math.round(rowHeight * 0.64));
     const diamondSize = Math.max(7, Math.round(9 * viewScale));
 
@@ -317,7 +400,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       <div className="relative flex-1 min-h-0 flex flex-col bg-white">
         <div
           ref={scrollContainerRef}
-          className="flex-1 min-h-0 overflow-auto gantt-scroll relative"
+          className="flex-1 min-h-0 overflow-x-scroll overflow-y-auto gantt-scroll relative"
         >
           <div
             className="relative"
@@ -336,11 +419,23 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                 className="sticky left-0 z-40 flex items-stretch shrink-0 bg-slate-100 border-r-2 border-slate-300 font-semibold text-slate-700"
                 style={{ width: leftPaneWidth, fontSize: smallFontSize }}
               >
+                {/* Nr Zlecenia ST */}
                 <div
-                  className="relative px-2 flex items-center border-r border-slate-300"
+                  className="relative px-1.5 sm:px-2 flex items-center justify-between gap-1 border-r border-slate-300"
                   style={{ width: colStW }}
                 >
-                  <span className="truncate">Nr Zlecenia ST</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => openSortMenu('orderNo', e)}
+                    title="Sortuj wg Nr Zlecenia ST"
+                    className={`flex items-center justify-between gap-1 w-full min-w-0 text-left cursor-pointer hover:text-slate-950 ${
+                      sortState.field === 'orderNo' ? 'text-blue-800 font-bold' : ''
+                    }`}
+                  >
+                    <span className="truncate">Nr Zlecenia ST</span>
+                    <span className="shrink-0">{renderSortIcon('orderNo')}</span>
+                  </button>
                   <div
                     role="separator"
                     aria-orientation="vertical"
@@ -353,11 +448,24 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                     }`}
                   />
                 </div>
+
+                {/* Nazwa firmy */}
                 <div
-                  className="relative px-2 flex items-center border-r border-slate-300"
+                  className="relative px-1.5 sm:px-2 flex items-center justify-between gap-1 border-r border-slate-300"
                   style={{ width: colClientW }}
                 >
-                  <span className="truncate">Nazwa firmy</span>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => openSortMenu('client', e)}
+                    title="Sortuj wg Nazwy firmy"
+                    className={`flex items-center justify-between gap-1 w-full min-w-0 text-left cursor-pointer hover:text-slate-950 ${
+                      sortState.field === 'client' ? 'text-blue-800 font-bold' : ''
+                    }`}
+                  >
+                    <span className="truncate">Nazwa firmy</span>
+                    <span className="shrink-0">{renderSortIcon('client')}</span>
+                  </button>
                   <div
                     role="separator"
                     aria-orientation="vertical"
@@ -370,6 +478,38 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                     }`}
                   />
                 </div>
+
+                {/* Waga (kol. L) */}
+                <div
+                  className="relative px-1.5 flex items-center justify-between gap-1 border-r border-slate-300"
+                  style={{ width: colWeightW }}
+                >
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => openSortMenu('weight', e)}
+                    title="Sortuj wg Wagi (kol. L)"
+                    className={`flex items-center justify-between gap-0.5 w-full min-w-0 text-left cursor-pointer hover:text-slate-950 ${
+                      sortState.field === 'weight' ? 'text-blue-800 font-bold' : ''
+                    }`}
+                  >
+                    <span className="truncate">Waga</span>
+                    <span className="shrink-0">{renderSortIcon('weight')}</span>
+                  </button>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Zmień szerokość kolumny Waga"
+                    title="Przeciągnij, aby zmienić szerokość (podwójne kliknięcie resetuje)"
+                    onPointerDown={(e) => startColumnResize('weight', e)}
+                    onDoubleClick={() => resetColumnWidth('weight')}
+                    className={`absolute top-0 right-0 w-1.5 h-full cursor-col-resize translate-x-1/2 z-10 transition-colors ${
+                      resizingCol === 'weight' ? 'bg-blue-500/70' : 'hover:bg-blue-400/50'
+                    }`}
+                  />
+                </div>
+
+                {/* Ukryj */}
                 <div
                   className="px-1 flex items-center justify-center truncate"
                   style={{ width: colHideW }}
@@ -470,7 +610,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
 
             {/* BODY: ROWS + BACKGROUND GRID + TODAY VERTICAL LINE */}
             <div className="relative">
-              {/* Background vertical grid, weekend shading, and red TODAY line */}
+              {/* Background vertical grid, weekend/holiday shading, and red TODAY line */}
               <div
                 className="absolute top-0 bottom-0 pointer-events-none"
                 style={{ left: leftPaneWidth, width: timelineWidth }}
@@ -532,12 +672,16 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       <p className="font-semibold text-slate-900">
                         {searchQuery
                           ? `Brak zleceń pasujących do „${searchQuery}”`
-                          : 'Brak aktywnych zleceń ze statusem „produkcja”'}
+                          : transportEnabled
+                            ? 'Brak zleceń dla wybranego filtra Transport'
+                            : 'Brak aktywnych zleceń ze statusem „produkcja”'}
                       </p>
                       <p>
                         {searchQuery
                           ? 'Zmień frazę wyszukiwania lub wyczyść filtr, aby zobaczyć wszystkie zlecenia.'
-                          : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets.'}
+                          : transportEnabled
+                            ? 'Zwiększ liczbę dni wstecz lub wybierz „Pokaż wszystko”.'
+                            : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets.'}
                       </p>
                       <div className="pt-1 flex gap-2">
                         {searchQuery ? (
@@ -566,6 +710,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                   const isEven = rowIdx % 2 === 0;
                   const rowBgClass = isEven ? 'bg-white' : 'bg-slate-50';
                   const isHidden = hiddenOrderSet.has(order.orderNo);
+                  const isProduction = order.status.trim().toLowerCase() === 'produkcja';
 
                   const hasDates = order.startDate !== null && order.endDate !== null;
                   const isInverted =
@@ -582,9 +727,11 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       : order.endDate!
                     : null;
 
-                  // Deadline color strictly compares today against Data Zakończenia (col. H)
+                  // Deadline color compares today against Data Zakończenia (col. H) for active production
                   const isOverdue =
-                    order.endDate !== null && diffDays(order.endDate, today) > 0;
+                    isProduction &&
+                    order.endDate !== null &&
+                    diffDays(order.endDate, today) > 0;
 
                   const barLeftPx = barStart
                     ? diffDays(rangeStart, barStart) * dayPx
@@ -594,9 +741,35 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       ? Math.max(dayPx, (diffDays(barStart, barEnd) + 1) * dayPx)
                       : 0;
 
-                  const shippingX = order.shippingDate
-                    ? (diffDays(rangeStart, order.shippingDate) + 0.5) * dayPx
-                    : null;
+                  // Shipping diamond logic:
+                  // - When Transport is active and col S has a date -> green diamond at col S date
+                  // - When Transport is active and col S has text-only marker ("Zakończone"/"wysłane") -> green diamond at planned date (or bar end) with "Wysłano (brak daty)"
+                  // - Otherwise -> classic yellow diamond at planned shipping date (col R)
+                  const showActualDateDiamond =
+                    transportEnabled && order.actualShippingDate !== null;
+                  const showActualMarkerWithoutDate =
+                    transportEnabled &&
+                    order.actualShippingDate === null &&
+                    order.hasActualShippingMarker;
+
+                  let shippingX: number | null = null;
+                  if (showActualDateDiamond) {
+                    shippingX =
+                      (diffDays(rangeStart, order.actualShippingDate!) + 0.5) * dayPx;
+                  } else if (showActualMarkerWithoutDate) {
+                    const fallbackDate = order.shippingDate ?? barEnd;
+                    shippingX = fallbackDate
+                      ? (diffDays(rangeStart, fallbackDate) + 0.5) * dayPx
+                      : null;
+                  } else if (order.shippingDate) {
+                    shippingX = (diffDays(rangeStart, order.shippingDate) + 0.5) * dayPx;
+                  }
+
+                  const barColorClass = !isProduction
+                    ? 'bg-slate-500 border-slate-700 text-white'
+                    : isOverdue
+                      ? 'bg-red-600 border-red-800 text-white'
+                      : 'bg-emerald-600 border-emerald-800 text-white';
 
                   return (
                     <div
@@ -629,6 +802,16 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                           style={{ width: colClientW }}
                         >
                           <span className="truncate">{order.client}</span>
+                        </div>
+
+                        {/* Waga (kol. L) */}
+                        <div
+                          className="px-1.5 flex items-center justify-end border-r border-slate-200 font-mono-tabular text-slate-700 truncate"
+                          style={{ width: colWeightW, fontSize: smallFontSize }}
+                        >
+                          <span className="truncate">
+                            {formatWeightKgPL(order.weightKg, order.rawWeight)}
+                          </span>
                         </div>
 
                         {/* Ukryj zlecenie (checkbox) */}
@@ -682,11 +865,9 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                         {/* Gantt bar */}
                         {hasDates && (
                           <div
-                            className={`absolute top-1/2 -translate-y-1/2 rounded-[2px] border flex items-center px-1.5 overflow-hidden select-none z-10 shadow-2xs ${
-                              isOverdue
-                                ? 'bg-red-600 border-red-800 text-white'
-                                : 'bg-emerald-600 border-emerald-800 text-white'
-                            } ${isInverted ? 'bar-inverted-hatch' : ''}`}
+                            className={`absolute top-1/2 -translate-y-1/2 rounded-[2px] border flex items-center px-1.5 overflow-hidden select-none z-10 shadow-2xs ${barColorClass} ${
+                              isInverted ? 'bar-inverted-hatch' : ''
+                            }`}
                             style={{
                               left: barLeftPx,
                               width: barWidthPx,
@@ -702,25 +883,47 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                           </div>
                         )}
 
-                        {/* Planned shipping diamond + inline label on timeline */}
+                        {/* Shipping diamond + inline label on timeline */}
                         {shippingX !== null && (
                           <div
                             className="absolute top-1/2 -translate-y-1/2 flex items-center z-[12] pointer-events-none"
                             style={{ left: shippingX - diamondSize / 2 }}
                           >
-                            <div
-                              className="rotate-45 bg-amber-400 border border-amber-900 shrink-0"
-                              style={{
-                                width: diamondSize,
-                                height: diamondSize,
-                              }}
-                            />
-                            <span
-                              className="ml-1.5 font-mono-tabular font-semibold text-amber-950 bg-amber-50/90 border border-amber-300/80 px-1 rounded-xs leading-tight whitespace-nowrap"
-                              style={{ fontSize: Math.max(8, smallFontSize - 1) }}
-                            >
-                              Wysyłka: {formatShortDatePL(order.shippingDate)}
-                            </span>
+                            {showActualDateDiamond || showActualMarkerWithoutDate ? (
+                              <>
+                                <div
+                                  className="rotate-45 bg-emerald-500 border border-emerald-950 shrink-0"
+                                  style={{
+                                    width: diamondSize,
+                                    height: diamondSize,
+                                  }}
+                                />
+                                <span
+                                  className="ml-1.5 font-mono-tabular font-semibold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded-xs leading-tight whitespace-nowrap"
+                                  style={{ fontSize: Math.max(8, smallFontSize - 1) }}
+                                >
+                                  {showActualDateDiamond
+                                    ? `Wysłano: ${formatShortDatePL(order.actualShippingDate)}`
+                                    : 'Wysłano (brak daty)'}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <div
+                                  className="rotate-45 bg-amber-400 border border-amber-900 shrink-0"
+                                  style={{
+                                    width: diamondSize,
+                                    height: diamondSize,
+                                  }}
+                                />
+                                <span
+                                  className="ml-1.5 font-mono-tabular font-semibold text-amber-950 bg-amber-50/90 border border-amber-300/80 px-1 rounded-xs leading-tight whitespace-nowrap"
+                                  style={{ fontSize: Math.max(8, smallFontSize - 1) }}
+                                >
+                                  Wysyłka: {formatShortDatePL(order.shippingDate)}
+                                </span>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -731,6 +934,18 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
             </div>
           </div>
         </div>
+
+        {/* SORT CHECKBOX POPOVER MENU */}
+        {sortMenu && (
+          <SortMenuPopover
+            menu={sortMenu}
+            sortState={sortState}
+            onSelect={(next) => {
+              onSortChange(next);
+              setSortMenu(null);
+            }}
+          />
+        )}
 
         {/* FLOATING VIEWPORT-SAFE TOOLTIP (desktop mouse hover) */}
         {hovered && <OrderTooltip hovered={hovered} today={today} />}
@@ -753,11 +968,71 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
   },
 );
 
+function SortMenuPopover({
+  menu,
+  sortState,
+  onSelect,
+}: {
+  menu: SortMenuState;
+  sortState: SortState;
+  onSelect: (next: SortState) => void;
+}) {
+  const options: { label: string; field: SortField; direction: 'asc' | 'desc' }[] =
+    menu.field === 'orderNo'
+      ? [
+          { label: 'Sortuj wg kolejności', field: 'sheet', direction: 'asc' },
+          { label: 'Rosnąco', field: 'orderNo', direction: 'asc' },
+          { label: 'Malejąco', field: 'orderNo', direction: 'desc' },
+        ]
+      : menu.field === 'client'
+        ? [
+            { label: 'Sortuj wg kolejności', field: 'sheet', direction: 'asc' },
+            { label: 'Wg nazwy A → Z', field: 'client', direction: 'asc' },
+            { label: 'Wg nazwy Z → A', field: 'client', direction: 'desc' },
+          ]
+        : [
+            { label: 'Sortuj wg kolejności', field: 'sheet', direction: 'asc' },
+            { label: 'Rosnąco (najlżejsze)', field: 'weight', direction: 'asc' },
+            { label: 'Malejąco (najcięższe)', field: 'weight', direction: 'desc' },
+          ];
+
+  return (
+    <div
+      className="fixed z-50 bg-white border border-slate-300 rounded shadow-lg py-1.5 px-2 w-52 text-xs text-slate-800 space-y-1"
+      style={{ left: menu.left, top: menu.top }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {options.map((opt) => {
+        const checked =
+          opt.field === 'sheet'
+            ? sortState.field === 'sheet'
+            : sortState.field === opt.field && sortState.direction === opt.direction;
+        return (
+          <label
+            key={`${opt.field}-${opt.direction}`}
+            className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-100 cursor-pointer select-none"
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => onSelect({ field: opt.field, direction: opt.direction })}
+              className="w-3.5 h-3.5 rounded-xs accent-slate-900 cursor-pointer"
+            />
+            <span className={checked ? 'font-semibold text-slate-950' : 'text-slate-700'}>
+              {opt.label}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 function OrderTooltip({ hovered, today }: { hovered: HoveredState; today: Date }) {
   const { order, x, y } = hovered;
 
-  const tooltipW = 330;
-  const tooltipH = 195;
+  const tooltipW = 340;
+  const tooltipH = 235;
   const margin = 14;
 
   const left =
@@ -769,11 +1044,15 @@ function OrderTooltip({ hovered, today }: { hovered: HoveredState; today: Date }
       ? Math.max(8, y - tooltipH - margin)
       : y + margin;
 
+  const isProduction = order.status.trim().toLowerCase() === 'produkcja';
   let timelinessText = 'Brak daty zakończenia';
   let timelinessClass = 'text-amber-700 font-semibold';
 
-  if (order.endDate) {
-    const delta = diffDays(today, order.endDate); // positive => days remaining, negative => overdue
+  if (!isProduction) {
+    timelinessText = `Status: ${order.status || 'zakończone'}`;
+    timelinessClass = 'text-slate-700 font-semibold';
+  } else if (order.endDate) {
+    const delta = diffDays(today, order.endDate);
     if (delta > 0) {
       timelinessText = `W terminie — zostało ${delta} ${delta === 1 ? 'dzień' : 'dni'}`;
       timelinessClass = 'text-emerald-700 font-semibold';
@@ -792,7 +1071,7 @@ function OrderTooltip({ hovered, today }: { hovered: HoveredState; today: Date }
 
   return (
     <div
-      className="fixed z-50 pointer-events-none bg-white border border-slate-300 rounded shadow-lg p-3 text-xs text-slate-800 w-[330px]"
+      className="fixed z-50 pointer-events-none bg-white border border-slate-300 rounded shadow-lg p-3 text-xs text-slate-800 w-[340px]"
       style={{ left, top }}
     >
       <div className="flex items-baseline justify-between gap-2 pb-1.5 mb-2 border-b border-slate-200">
@@ -809,6 +1088,11 @@ function OrderTooltip({ hovered, today }: { hovered: HoveredState; today: Date }
       )}
 
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] font-mono-tabular">
+        <div className="text-slate-500">Waga (L):</div>
+        <div className="text-right text-slate-900 font-medium">
+          {formatWeightKgPL(order.weightKg, order.rawWeight)}
+        </div>
+
         <div className="text-slate-500">Wydanie dok. (G):</div>
         <div className="text-right text-slate-900 font-medium">
           {order.startDate ? formatDatePL(order.startDate) : 'Brak daty'}
@@ -824,6 +1108,17 @@ function OrderTooltip({ hovered, today }: { hovered: HoveredState; today: Date }
           {order.shippingDate
             ? formatDatePL(order.shippingDate)
             : order.rawShippingDate || 'Brak'}
+        </div>
+
+        <div className="text-slate-500">Wysłano (S):</div>
+        <div
+          className={`text-right font-semibold ${
+            order.hasActualShippingMarker ? 'text-emerald-700' : 'text-slate-400'
+          }`}
+        >
+          {order.actualShippingDate
+            ? formatDatePL(order.actualShippingDate)
+            : order.rawActualShipping || '—'}
         </div>
       </div>
 
@@ -854,10 +1149,14 @@ function OrderDetailSheet({
   onToggleHide: () => void;
   onClose: () => void;
 }) {
+  const isProduction = order.status.trim().toLowerCase() === 'produkcja';
   let timelinessText = 'Brak daty zakończenia';
   let timelinessClass = 'text-amber-700 font-semibold';
 
-  if (order.endDate) {
+  if (!isProduction) {
+    timelinessText = `Status: ${order.status || 'zakończone'}`;
+    timelinessClass = 'text-slate-700 font-semibold';
+  } else if (order.endDate) {
     const delta = diffDays(today, order.endDate);
     if (delta > 0) {
       timelinessText = `W terminie — zostało ${delta} ${delta === 1 ? 'dzień' : 'dni'}`;
@@ -908,6 +1207,11 @@ function OrderDetailSheet({
         )}
 
         <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs font-mono-tabular">
+          <div className="text-slate-500">Waga (L):</div>
+          <div className="text-right text-slate-900 font-medium">
+            {formatWeightKgPL(order.weightKg, order.rawWeight)}
+          </div>
+
           <div className="text-slate-500">Wydanie dok. (G):</div>
           <div className="text-right text-slate-900 font-medium">
             {order.startDate ? formatDatePL(order.startDate) : 'Brak daty'}
@@ -923,6 +1227,17 @@ function OrderDetailSheet({
             {order.shippingDate
               ? formatDatePL(order.shippingDate)
               : order.rawShippingDate || 'Brak'}
+          </div>
+
+          <div className="text-slate-500">Wysłano (S):</div>
+          <div
+            className={`text-right font-semibold ${
+              order.hasActualShippingMarker ? 'text-emerald-700' : 'text-slate-400'
+            }`}
+          >
+            {order.actualShippingDate
+              ? formatDatePL(order.actualShippingDate)
+              : order.rawActualShipping || '—'}
           </div>
         </div>
 

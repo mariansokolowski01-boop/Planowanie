@@ -210,3 +210,58 @@ export function parseDateCell(raw: string, pick: 'first' | 'last' = 'last'): Dat
   if (validDates.length === 0) return null;
   return pick === 'first' ? validDates[0] : validDates[validDates.length - 1];
 }
+
+/**
+ * Parses messy column S ("wysyłka zrealizowana") entries such as:
+ * - "26.11.14" / "26.04.23" / "26.10.7" (YY.MM.DD / YY.MM.D)
+ * - "2026.02.06" (YYYY.MM.DD)
+ * - "28.10.2026" / "26.08.2026" (DD.MM.YYYY)
+ * - "15.10.26" (DD.MM.YY)
+ * Returns null for text-only values like "Zakończone" or "wysłane".
+ */
+export function parseActualShippingDateCell(raw: string): Date | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const matches = trimmed.match(/\d{1,4}[.\-/]\d{1,2}[.\-/]\d{1,4}/g);
+  if (!matches || matches.length === 0) return null;
+
+  const lastToken = matches[matches.length - 1].trim();
+  const parts = lastToken.split(/[.\-/]/);
+  if (parts.length !== 3) return null;
+
+  const [p1Str, p2Str, p3Str] = parts;
+  const p1 = Number(p1Str);
+  const p2 = Number(p2Str);
+  const p3 = Number(p3Str);
+
+  if ([p1, p2, p3].some((n) => Number.isNaN(n))) return null;
+
+  // YYYY.MM.DD
+  if (p1Str.length === 4) {
+    return buildValidDate(p1, p2, p3);
+  }
+
+  // DD.MM.YYYY
+  if (p3Str.length === 4) {
+    return buildValidDate(p3, p2, p1);
+  }
+
+  // 2-digit year formats: distinguish YY.MM.DD (dominant in col S, e.g. 26.10.7, 26.04.23)
+  // vs DD.MM.YY (e.g. 15.10.26)
+  if (p1 >= 24 && p1 <= 39 && p2 >= 1 && p2 <= 12 && p3 >= 1 && p3 <= 31) {
+    return buildValidDate(2000 + p1, p2, p3);
+  }
+
+  if (p3 >= 24 && p3 <= 39 && p2 >= 1 && p2 <= 12 && p1 >= 1 && p1 <= 31) {
+    return buildValidDate(2000 + p3, p2, p1);
+  }
+
+  // Fallback YY.MM.DD if p1 >= 20
+  if (p1 >= 20 && p2 >= 1 && p2 <= 12 && p3 >= 1 && p3 <= 31) {
+    return buildValidDate(2000 + p1, p2, p3);
+  }
+
+  return buildValidDate(2000 + p3, p2, p1);
+}
+

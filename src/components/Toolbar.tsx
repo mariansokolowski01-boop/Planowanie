@@ -1,5 +1,5 @@
 import { Calendar, Database, Eye, EyeOff, Minus, Plus, RefreshCw, Search, X } from 'lucide-react';
-import type { SyncStatus, TimeScaleMode } from '../types/schedule';
+import type { SyncStatus, TimeScaleMode, TransportRangeMode } from '../types/schedule';
 import { SCALE_PRESETS } from '../types/schedule';
 import { formatTimePL } from '../utils/dateUtils';
 
@@ -13,6 +13,12 @@ interface ToolbarProps {
   onOpenSources: () => void;
   searchQuery: string;
   onSearchChange: (value: string) => void;
+  transportEnabled: boolean;
+  onToggleTransport: () => void;
+  transportRangeMode: TransportRangeMode;
+  onTransportRangeModeChange: (mode: TransportRangeMode) => void;
+  transportDaysBack: number;
+  onTransportDaysBackChange: (days: number) => void;
   totalOrders: number;
   overdueCount: number;
   hiddenCount: number;
@@ -31,6 +37,12 @@ export function Toolbar({
   onOpenSources,
   searchQuery,
   onSearchChange,
+  transportEnabled,
+  onToggleTransport,
+  transportRangeMode,
+  onTransportRangeModeChange,
+  transportDaysBack,
+  onTransportDaysBackChange,
   totalOrders,
   overdueCount,
   hiddenCount,
@@ -45,8 +57,8 @@ export function Toolbar({
 
   return (
     <header className="h-10 min-h-10 max-h-10 bg-white border-b border-slate-300 px-2.5 flex items-center justify-between gap-2 shrink-0 select-none overflow-x-auto overflow-y-hidden">
-      {/* Left: Brand, counts & quick search */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      {/* Left: Brand, counts, search & Transport filter */}
+      <div className="flex items-center gap-2 shrink-0">
         <h1 className="text-[13px] font-bold tracking-tight text-slate-900 whitespace-nowrap">
           Harmonogram Produkcji
         </h1>
@@ -67,7 +79,7 @@ export function Toolbar({
           )}
         </div>
 
-        <div className="relative flex items-center ml-1">
+        <div className="relative flex items-center ml-0.5">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 pointer-events-none" />
           <input
             type="text"
@@ -75,7 +87,7 @@ export function Toolbar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Szukaj ST / klienta..."
             aria-label="Szukaj zlecenia ST lub klienta"
-            className="h-7 w-40 lg:w-48 pl-7 pr-6 text-xs bg-slate-50 border border-slate-300 rounded text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-500 focus:bg-white"
+            className="h-7 w-36 lg:w-44 pl-7 pr-6 text-xs bg-slate-50 border border-slate-300 rounded text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-500 focus:bg-white"
           />
           {searchQuery && (
             <button
@@ -86,6 +98,70 @@ export function Toolbar({
             >
               <X className="w-3 h-3" />
             </button>
+          )}
+        </div>
+
+        {/* Transport checkbox & contextual sub-filters */}
+        <div
+          className={`flex items-center gap-2 h-7 px-2 rounded border transition-colors whitespace-nowrap ${
+            transportEnabled
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={transportEnabled}
+              onChange={onToggleTransport}
+              className="w-3.5 h-3.5 rounded-xs accent-emerald-700 cursor-pointer"
+            />
+            <span>Transport</span>
+          </label>
+
+          {transportEnabled && (
+            <>
+              <span className="text-emerald-300" aria-hidden="true">|</span>
+
+              <label className="flex items-center gap-1 text-[11px] font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={transportRangeMode === 'all'}
+                  onChange={() => onTransportRangeModeChange('all')}
+                  className="w-3 h-3 rounded-xs accent-emerald-700 cursor-pointer"
+                />
+                <span>Pokaż wszystko</span>
+              </label>
+
+              <div className="flex items-center gap-1 text-[11px] font-medium">
+                <label className="flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={transportRangeMode === 'days'}
+                    onChange={() => onTransportRangeModeChange('days')}
+                    className="w-3 h-3 rounded-xs accent-emerald-700 cursor-pointer"
+                  />
+                  <span>Pokaż z</span>
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={999}
+                  value={transportDaysBack}
+                  onFocus={() => onTransportRangeModeChange('days')}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    onTransportRangeModeChange('days');
+                    if (!Number.isNaN(parsed) && parsed >= 0) {
+                      onTransportDaysBackChange(Math.min(999, Math.floor(parsed)));
+                    }
+                  }}
+                  aria-label="Liczba dni wstecz dla widoku Transport"
+                  className="w-11 h-5 px-1 text-center text-[11px] font-mono-tabular font-semibold bg-white border border-emerald-400 rounded-xs text-slate-900 focus:outline-none focus:border-emerald-700"
+                />
+                <span>dni</span>
+              </div>
+            </>
           )}
         </div>
 
@@ -111,7 +187,7 @@ export function Toolbar({
       </div>
 
       {/* Right: Scale, Time mode, Today, Sources, Refresh */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         {/* Time axis mode */}
         <div
           className="flex items-center bg-slate-100 border border-slate-300 rounded p-0.5 h-7"
@@ -146,7 +222,7 @@ export function Toolbar({
         <button
           type="button"
           onClick={onScrollToToday}
-          className="h-7 px-2.5 flex items-center gap-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded transition-colors whitespace-nowrap cursor-pointer"
+          className="h-7 px-2 flex items-center gap-1 text-[11px] font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded transition-colors whitespace-nowrap cursor-pointer"
           title="Przewiń wykres do dzisiejszej daty"
         >
           <Calendar className="w-3.5 h-3.5" />
@@ -200,7 +276,7 @@ export function Toolbar({
         <button
           type="button"
           onClick={onOpenSources}
-          className="h-7 px-2.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded transition-colors whitespace-nowrap cursor-pointer"
+          className="h-7 px-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded transition-colors whitespace-nowrap cursor-pointer"
         >
           <Database className="w-3.5 h-3.5 text-slate-500" />
           <span>Źródła danych</span>
@@ -212,7 +288,7 @@ export function Toolbar({
             type="button"
             onClick={onRefresh}
             disabled={syncStatus.isSyncing}
-            className="h-7 px-2.5 flex items-center gap-1.5 text-[11px] font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded transition-colors whitespace-nowrap cursor-pointer"
+            className="h-7 px-2 flex items-center gap-1 text-[11px] font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded transition-colors whitespace-nowrap cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncStatus.isSyncing ? 'animate-spin' : ''}`} />
             <span>{syncStatus.isSyncing ? 'Pobieranie...' : 'Aktualizuj'}</span>

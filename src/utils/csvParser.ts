@@ -1,17 +1,20 @@
 import type { ProductionOrder } from '../types/schedule';
-import { parseDateCell } from './dateUtils';
+import { parseActualShippingDateCell, parseDateCell } from './dateUtils';
 
 // Exact 0-based CSV column indices from PLAN PRODUKCJI layout:
 // C = 2 (Nazwa firmy), D = 3 (Opis), E = 4 (Nr. Zlecenia ST),
 // G = 6 (Data wydania dokumentacji), H = 7 (Data Zakończenia),
-// O = 14 (status), R = 17 (wysyłka planowana)
+// L = 11 (masa kg), O = 14 (status),
+// R = 17 (wysyłka planowana), S = 18 (wysyłka zrealizowana)
 const COL_CLIENT = 2;
 const COL_DESCRIPTION = 3;
 const COL_ORDER_NO = 4;
 const COL_START_DATE = 6;
 const COL_END_DATE = 7;
+const COL_WEIGHT_KG = 11;
 const COL_STATUS = 14;
 const COL_SHIPPING_DATE = 17;
+const COL_ACTUAL_SHIPPING = 18;
 
 /**
  * RFC 4180 compliant CSV parser supporting multi-line quoted cells and escaped quotes.
@@ -119,6 +122,36 @@ export function normalizeGoogleSheetsUrlClient(rawUrl: string): string {
   return trimmed;
 }
 
+function parseWeightKg(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Remove spaces/non-breaking spaces and unit suffixes like "kg", convert comma to dot
+  const cleaned = trimmed
+    .replace(/\u00a0/g, '')
+    .replace(/\s+/g, '')
+    .replace(/kg$/i, '')
+    .replace(',', '.');
+
+  if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) {
+    return null;
+  }
+
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+export function formatWeightKgPL(weightKg: number | null, rawWeight?: string): string {
+  if (weightKg === null) {
+    return rawWeight && rawWeight.trim() ? rawWeight.trim() : '—';
+  }
+  const hasDecimals = Math.abs(weightKg - Math.round(weightKg)) > 0.001;
+  return `${weightKg.toLocaleString('pl-PL', {
+    minimumFractionDigits: hasDecimals ? 1 : 0,
+    maximumFractionDigits: 1,
+  })} kg`;
+}
+
 export function parseProductionOrdersFromCsv(
   csvText: string,
   sourceLabel: 'current' | 'previous',
@@ -127,13 +160,27 @@ export function parseProductionOrdersFromCsv(
   const orders: ProductionOrder[] = [];
 
   for (const row of rows) {
-    const rawStatus = (row[COL_STATUS] ?? '').trim();
-    if (rawStatus.toLowerCase() !== 'produkcja') {
+    const orderNo = (row[COL_ORDER_NO] ?? '').trim();
+    if (!orderNo) continue;
+
+    // Skip spreadsheet header rows
+    const lowerOrderNo = orderNo.toLowerCase();
+    const firstCol = (row[0] ?? '').trim().toLowerCase();
+    if (
+      lowerOrderNo.includes('zlecenia') ||
+      lowerOrderNo === 'nr. zlecenia st' ||
+      firstCol === 'lp.'
+    ) {
       continue;
     }
 
-    const orderNo = (row[COL_ORDER_NO] ?? '').trim();
-    if (!orderNo) {
+    const rawStatus = (row[COL_STATUS] ?? '').trim();
+    const rawActualShipping = (row[COL_ACTUAL_SHIPPING] ?? '').trim();
+    const actualShippingDate = parseActualShippingDateCell(rawActualShipping);
+    const hasActualShippingMarker = rawActualShipping.length > 0;
+
+    // Keep orders that are either active in production OR have col S shipping info
+    if (rawStatus.toLowerCase() !== 'produkcja' && !hasActualShippingMarker) {
       continue;
     }
 
@@ -141,9 +188,11 @@ export function parseProductionOrdersFromCsv(
     const description = (row[COL_DESCRIPTION] ?? '').trim();
     const rawStartDate = (row[COL_START_DATE] ?? '').trim();
     const rawEndDate = (row[COL_END_DATE] ?? '').trim();
+    const rawWeight = (row[COL_WEIGHT_KG] ?? '').trim();
     const rawShippingDate = (row[COL_SHIPPING_DATE] ?? '').trim();
 
     orders.push({
+      sheetIndex: orders.length,
       orderNo,
       client,
       description,
@@ -151,9 +200,14 @@ export function parseProductionOrdersFromCsv(
       rawStartDate,
       endDate: parseDateCell(rawEndDate, 'last'),
       rawEndDate,
+      weightKg: parseWeightKg(rawWeight),
+      rawWeight,
       status: rawStatus,
       shippingDate: parseDateCell(rawShippingDate, 'last'),
       rawShippingDate,
+      actualShippingDate,
+      rawActualShipping,
+      hasActualShippingMarker,
       sourceLabel,
     });
   }
@@ -196,7 +250,34 @@ export function mergeProductionOrders(
     }
   }
 
-  return merged;
+  return merged.map((order, idx) => ({ ...order, sheetIndex: idx }));
+}
+
+/**
+ * Natural order-number comparator: year (older first), then main number, then part (cz.X).
+ * Example: 100/24 cz.12 < 120/26 cz.1 < 120/26 cz.10 < 202/26 < 001/27
+ */
+export function compareOrderNo(a: string, b: string): number {
+  const parseParts = (val: string) => {
+    const trimmed = val.trim();
+    const mainMatch = trimmed.match(/^(\d+)\s*\/\s*(\d+)/);
+    const num = mainMatch ? Number(mainMatch[1]) : Number.MAX_SAFE_INTEGER;
+    let year = mainMatch ? Number(mainMatch[2]) : Number.MAX_SAFE_INTEGER;
+    if (year < 100) year += 2000;
+
+    const partMatch = trimmed.match(/cz\.?\s*(\d+)/i);
+    const part = partMatch ? Number(partMatch[1]) : 0;
+
+    return { year, num, part, raw: trimmed };
+  };
+
+  const pa = parseParts(a);
+  const pb = parseParts(b);
+
+  if (pa.year !== pb.year) return pa.year - pb.year;
+  if (pa.num !== pb.num) return pa.num - pb.num;
+  if (pa.part !== pb.part) return pa.part - pb.part;
+  return pa.raw.localeCompare(pb.raw, 'pl', { numeric: true, sensitivity: 'base' });
 }
 
 /**
@@ -216,7 +297,6 @@ export async function fetchSheetCsv(url: string): Promise<string> {
       throw new Error(payload.error || `Błąd pobierania danych (HTTP ${proxyRes.status}).`);
     }
   } catch (err) {
-    // Re-throw explicit proxy error messages; only fallback to direct fetch on network/404
     if (err instanceof Error && !err.message.includes('Failed to fetch')) {
       throw err;
     }

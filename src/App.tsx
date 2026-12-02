@@ -4,10 +4,13 @@ import {
   DEFAULT_SHEET_URL,
   type ProductionOrder,
   type SheetSourcesConfig,
+  type SortState,
   type SyncStatus,
   type TimeScaleMode,
+  type TransportRangeMode,
 } from './types/schedule';
 import {
+  compareOrderNo,
   fetchSheetCsv,
   mergeProductionOrders,
   parseProductionOrdersFromCsv,
@@ -27,6 +30,8 @@ const STORAGE_KEYS = {
   VIEW_SCALE: 'st_gantt_view_scale',
   TIME_MODE: 'st_gantt_time_mode',
   HIDDEN_ORDERS: 'st_gantt_hidden_orders',
+  TRANSPORT_DAYS_BACK: 'st_gantt_transport_days_back',
+  SORT_STATE: 'st_gantt_sort_state',
 } as const;
 
 const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
@@ -40,6 +45,26 @@ function loadHiddenOrders(): string[] {
   } catch {
     return [];
   }
+}
+
+function loadSortState(): SortState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SORT_STATE);
+    if (!raw) return { field: 'sheet', direction: 'asc' };
+    const parsed = JSON.parse(raw) as Partial<SortState>;
+    if (
+      (parsed.field === 'sheet' ||
+        parsed.field === 'orderNo' ||
+        parsed.field === 'client' ||
+        parsed.field === 'weight') &&
+      (parsed.direction === 'asc' || parsed.direction === 'desc')
+    ) {
+      return { field: parsed.field, direction: parsed.direction };
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return { field: 'sheet', direction: 'asc' };
 }
 
 function loadInitialConfig(): {
@@ -56,7 +81,6 @@ function loadInitialConfig(): {
   const savedYear = rawSavedYear ? Number(rawSavedYear) : null;
   let yearUpdatedFor = rawUpdatedFor ? Number(rawUpdatedFor) : null;
 
-  // First-ever launch: seed directly with the real default Google Sheet URL
   if (storedCurrent === null && storedPrevious === null) {
     localStorage.setItem(STORAGE_KEYS.CURRENT_URL, DEFAULT_SHEET_URL);
     localStorage.setItem(STORAGE_KEYS.PREVIOUS_URL, '');
@@ -78,9 +102,6 @@ function loadInitialConfig(): {
   let currentUrl = storedCurrent ?? '';
   let previousUrl = storedPrevious ?? '';
 
-  // Automatic year-rollover rotation:
-  // Move last year's currentUrl into previousUrl and clear currentUrl for the new year.
-  // While currentUrl remains empty, previousUrl acts as the active base sheet so the schedule keeps working.
   if (savedYear !== null && !Number.isNaN(savedYear) && currentYear > savedYear) {
     if (currentUrl) {
       previousUrl = currentUrl;
@@ -121,6 +142,15 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [hiddenOrderNos, setHiddenOrderNos] = useState<string[]>(() => loadHiddenOrders());
   const [showHidden, setShowHidden] = useState(false);
+
+  const [transportEnabled, setTransportEnabled] = useState(false);
+  const [transportRangeMode, setTransportRangeMode] = useState<TransportRangeMode>('days');
+  const [transportDaysBack, setTransportDaysBack] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(STORAGE_KEYS.TRANSPORT_DAYS_BACK));
+    return !Number.isNaN(saved) && saved >= 0 && saved <= 999 ? saved : 14;
+  });
+
+  const [sortState, setSortState] = useState<SortState>(() => loadSortState());
 
   const [timeMode, setTimeMode] = useState<TimeScaleMode>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.TIME_MODE);
@@ -165,6 +195,16 @@ export default function App() {
   const handleViewScaleChange = (scale: number) => {
     setViewScale(scale);
     localStorage.setItem(STORAGE_KEYS.VIEW_SCALE, String(scale));
+  };
+
+  const handleTransportDaysBackChange = (days: number) => {
+    setTransportDaysBack(days);
+    localStorage.setItem(STORAGE_KEYS.TRANSPORT_DAYS_BACK, String(days));
+  };
+
+  const handleSortChange = (next: SortState) => {
+    setSortState(next);
+    localStorage.setItem(STORAGE_KEYS.SORT_STATE, JSON.stringify(next));
   };
 
   const syncFromSheets = useCallback(async (targetConfig: SheetSourcesConfig) => {
@@ -223,13 +263,11 @@ export default function App() {
     }
   }, []);
 
-  // Immediate live fetch on startup
   useEffect(() => {
     syncFromSheets(config);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Date rollover, midnight year rollover, wake-up (visibilitychange / focus), and 60s interval
   useEffect(() => {
     const checkDateAndWakeUp = (reason: 'interval' | 'wake') => {
       const nowMidnight = getTodayMidnight();
@@ -244,7 +282,6 @@ export default function App() {
 
         let effectiveConfig = config;
 
-        // If app stayed open across Dec 31 -> Jan 1, automatically move currentUrl to previousUrl
         if (nextYear > prevYear) {
           const rotatedPrevious = config.currentUrl || config.previousUrl;
           const clearedCurrent = config.currentUrl ? '' : config.currentUrl;
@@ -343,7 +380,6 @@ export default function App() {
 
   const handleConfirmNewYearUrl = (newCurrentUrl: string) => {
     const currentYear = new Date().getFullYear();
-    // previousUrl already holds the rotated previous year's sheet (or keep existing fallback)
     const keptPreviousUrl = config.previousUrl || config.currentUrl;
 
     localStorage.setItem(STORAGE_KEYS.CURRENT_URL, newCurrentUrl);
@@ -364,7 +400,6 @@ export default function App() {
   };
 
   const handleNewYearLater = () => {
-    // Keep working seamlessly on previousUrl; next launch reminds until a new currentUrl is provided
     setShowNewYearModal(false);
   };
 
@@ -383,13 +418,42 @@ export default function App() {
     });
   }, []);
 
-  const activeHiddenCount = useMemo(() => {
-    return orders.filter((o) => hiddenOrderSet.has(o.orderNo)).length;
-  }, [orders, hiddenOrderSet]);
-
-  const filteredOrders = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  // Orders eligible for current mode (classic "produkcja" vs "Transport")
+  const modeOrders = useMemo(() => {
     return orders.filter((o) => {
+      const isProd = o.status.trim().toLowerCase() === 'produkcja';
+      if (!transportEnabled) {
+        return isProd;
+      }
+
+      // Transport mode:
+      // Show active production + shipped orders matching Transport range filter
+      if (transportRangeMode === 'all') {
+        return isProd || o.hasActualShippingMarker;
+      }
+
+      if (isProd) {
+        return true;
+      }
+
+      // "Pokaż z N dni": show shipped orders whose col S date falls within last N days (up to today/future)
+      if (o.actualShippingDate !== null) {
+        const daysAgo = diffDays(o.actualShippingDate, today);
+        return daysAgo <= transportDaysBack;
+      }
+
+      // Shipped without date ("Zakończone"/"wysłane") are treated as completed without date -> hidden in N-days filter
+      return false;
+    });
+  }, [orders, transportEnabled, transportRangeMode, transportDaysBack, today]);
+
+  const activeHiddenCount = useMemo(() => {
+    return modeOrders.filter((o) => hiddenOrderSet.has(o.orderNo)).length;
+  }, [modeOrders, hiddenOrderSet]);
+
+  const filteredAndSortedOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = modeOrders.filter((o) => {
       if (!showHidden && hiddenOrderSet.has(o.orderNo)) {
         return false;
       }
@@ -400,12 +464,42 @@ export default function App() {
         o.description.toLowerCase().includes(q)
       );
     });
-  }, [orders, searchQuery, showHidden, hiddenOrderSet]);
+
+    if (sortState.field === 'sheet') {
+      return filtered;
+    }
+
+    const dir = sortState.direction === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortState.field === 'orderNo') {
+        return compareOrderNo(a.orderNo, b.orderNo) * dir;
+      }
+      if (sortState.field === 'client') {
+        const cmp = a.client.localeCompare(b.client, 'pl', { sensitivity: 'base' });
+        if (cmp !== 0) return cmp * dir;
+        return compareOrderNo(a.orderNo, b.orderNo);
+      }
+      if (sortState.field === 'weight') {
+        const wa = a.weightKg;
+        const wb = b.weightKg;
+        if (wa === null && wb === null) return a.sheetIndex - b.sheetIndex;
+        if (wa === null) return 1; // keep missing weights at bottom
+        if (wb === null) return -1;
+        if (wa !== wb) return (wa - wb) * dir;
+        return a.sheetIndex - b.sheetIndex;
+      }
+      return a.sheetIndex - b.sheetIndex;
+    });
+  }, [modeOrders, searchQuery, showHidden, hiddenOrderSet, sortState]);
 
   const overdueCount = useMemo(() => {
-    return filteredOrders.filter((o) => o.endDate !== null && diffDays(o.endDate, today) > 0)
-      .length;
-  }, [filteredOrders, today]);
+    return filteredAndSortedOrders.filter(
+      (o) =>
+        o.status.trim().toLowerCase() === 'produkcja' &&
+        o.endDate !== null &&
+        diffDays(o.endDate, today) > 0,
+    ).length;
+  }, [filteredAndSortedOrders, today]);
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900">
@@ -419,7 +513,13 @@ export default function App() {
         onOpenSources={() => setShowSourcesModal(true)}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        totalOrders={filteredOrders.length}
+        transportEnabled={transportEnabled}
+        onToggleTransport={() => setTransportEnabled((v) => !v)}
+        transportRangeMode={transportRangeMode}
+        onTransportRangeModeChange={setTransportRangeMode}
+        transportDaysBack={transportDaysBack}
+        onTransportDaysBackChange={handleTransportDaysBackChange}
+        totalOrders={filteredAndSortedOrders.length}
         overdueCount={overdueCount}
         hiddenCount={activeHiddenCount}
         showHidden={showHidden}
@@ -455,11 +555,14 @@ export default function App() {
 
       <GanttChart
         ref={ganttRef}
-        orders={filteredOrders}
+        orders={filteredAndSortedOrders}
         today={today}
         timeMode={timeMode}
         viewScale={viewScale}
         searchQuery={searchQuery}
+        transportEnabled={transportEnabled}
+        sortState={sortState}
+        onSortChange={handleSortChange}
         isSyncing={syncStatus.isSyncing}
         hiddenOrderSet={hiddenOrderSet}
         onToggleHideOrder={handleToggleHideOrder}
