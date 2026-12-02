@@ -233,7 +233,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
           order.startDate,
           order.endDate,
           order.shippingDate,
-          transportEnabled ? order.actualShippingDate : null,
+          order.actualShippingDate,
         ];
         for (const d of candidates) {
           if (!d) continue;
@@ -298,7 +298,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         monthSpans: months,
         weekSpans: weeks,
       };
-    }, [orders, today, timeMode, transportEnabled]);
+    }, [orders, today, timeMode]);
 
     const timelineWidth = totalDays * dayPx;
     const todayDayIndex = diffDays(rangeStart, today);
@@ -742,15 +742,13 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       : 0;
 
                   // Shipping diamond logic:
-                  // - When Transport is active and col S has a date -> green diamond at col S date
-                  // - When Transport is active and col S has text-only marker ("Zakończone"/"wysłane") -> green diamond at planned date (or bar end) with "Wysłano (brak daty)"
+                  // - Whenever col S has a shipping date -> green diamond at col S date (regardless of Transport toggle,
+                  //   so active "produkcja" orders that were already shipped immediately reveal their mismatched status)
+                  // - Whenever col S has text-only marker ("Zakończone"/"wysłane") -> green diamond at planned date (or bar end) with "Wysłano (brak daty)"
                   // - Otherwise -> classic yellow diamond at planned shipping date (col R)
-                  const showActualDateDiamond =
-                    transportEnabled && order.actualShippingDate !== null;
+                  const showActualDateDiamond = order.actualShippingDate !== null;
                   const showActualMarkerWithoutDate =
-                    transportEnabled &&
-                    order.actualShippingDate === null &&
-                    order.hasActualShippingMarker;
+                    order.actualShippingDate === null && order.hasActualShippingMarker;
 
                   let shippingX: number | null = null;
                   if (showActualDateDiamond) {
