@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Calendar, Database, Eye, EyeOff, Minus, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { SyncStatus, TimeScaleMode, TransportRangeMode } from '../types/schedule';
 import { SCALE_PRESETS } from '../types/schedule';
@@ -50,6 +51,12 @@ export function Toolbar({
   onToggleShowHidden,
   syncStatus,
 }: ToolbarProps) {
+  const [daysInputValue, setDaysInputValue] = useState<string>(() => String(transportDaysBack));
+
+  useEffect(() => {
+    setDaysInputValue(String(transportDaysBack));
+  }, [transportDaysBack]);
+
   const stepScale = (delta: number) => {
     const next = Math.min(1.4, Math.max(0.65, Number((viewScale + delta).toFixed(2))));
     onViewScaleChange(next);
@@ -145,15 +152,31 @@ export function Toolbar({
                 </label>
                 <input
                   type="number"
-                  min={0}
+                  min={1}
                   max={999}
-                  value={transportDaysBack}
+                  value={daysInputValue}
                   onFocus={() => onTransportRangeModeChange('days')}
                   onChange={(e) => {
-                    const parsed = Number(e.target.value);
+                    const val = e.target.value;
+                    setDaysInputValue(val);
                     onTransportRangeModeChange('days');
-                    if (!Number.isNaN(parsed) && parsed >= 0) {
-                      onTransportDaysBackChange(Math.min(999, Math.floor(parsed)));
+                    const trimmed = val.trim();
+                    if (trimmed !== '') {
+                      const parsed = Number(trimmed);
+                      if (!Number.isNaN(parsed) && parsed >= 1) {
+                        onTransportDaysBackChange(Math.min(999, Math.floor(parsed)));
+                      }
+                    }
+                  }}
+                  onBlur={() => {
+                    const trimmed = daysInputValue.trim();
+                    const parsed = Number(trimmed);
+                    if (trimmed === '' || Number.isNaN(parsed) || parsed < 1) {
+                      setDaysInputValue(String(transportDaysBack));
+                    } else {
+                      const clamped = Math.min(999, Math.floor(parsed));
+                      setDaysInputValue(String(clamped));
+                      onTransportDaysBackChange(clamped);
                     }
                   }}
                   aria-label="Liczba dni wstecz dla widoku Transport"

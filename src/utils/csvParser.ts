@@ -250,7 +250,41 @@ export function mergeProductionOrders(
     }
   }
 
-  return merged.map((order, idx) => ({ ...order, sheetIndex: idx }));
+  // Group split parts (e.g. 268/26 cz.2 right after 268/26) while preserving sheet order
+  const getBaseOrderKey = (orderNo: string) =>
+    orderNo
+      .trim()
+      .toLowerCase()
+      .replace(/\s*cz\.?\s*\d+.*$/i, '')
+      .trim();
+
+  const getPartNumber = (orderNo: string) => {
+    const m = orderNo.match(/cz\.?\s*(\d+)/i);
+    return m ? Number(m[1]) : 0;
+  };
+
+  const firstBaseIndex = new Map<string, number>();
+  merged.forEach((order, idx) => {
+    const base = getBaseOrderKey(order.orderNo);
+    if (!firstBaseIndex.has(base)) {
+      firstBaseIndex.set(base, idx);
+    }
+  });
+
+  const indexed = merged.map((order, idx) => ({ order, idx }));
+  indexed.sort((a, b) => {
+    const baseA = firstBaseIndex.get(getBaseOrderKey(a.order.orderNo)) ?? a.idx;
+    const baseB = firstBaseIndex.get(getBaseOrderKey(b.order.orderNo)) ?? b.idx;
+    if (baseA !== baseB) return baseA - baseB;
+
+    const partA = getPartNumber(a.order.orderNo);
+    const partB = getPartNumber(b.order.orderNo);
+    if (partA !== partB) return partA - partB;
+
+    return a.idx - b.idx;
+  });
+
+  return indexed.map((item, idx) => ({ ...item.order, sheetIndex: idx }));
 }
 
 /**

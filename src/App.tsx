@@ -146,8 +146,10 @@ export default function App() {
   const [transportEnabled, setTransportEnabled] = useState(false);
   const [transportRangeMode, setTransportRangeMode] = useState<TransportRangeMode>('days');
   const [transportDaysBack, setTransportDaysBack] = useState<number>(() => {
-    const saved = Number(localStorage.getItem(STORAGE_KEYS.TRANSPORT_DAYS_BACK));
-    return !Number.isNaN(saved) && saved >= 0 && saved <= 999 ? saved : 14;
+    const raw = localStorage.getItem(STORAGE_KEYS.TRANSPORT_DAYS_BACK);
+    if (raw === null || raw.trim() === '') return 14;
+    const saved = Number(raw);
+    return !Number.isNaN(saved) && saved >= 1 && saved <= 999 ? Math.floor(saved) : 14;
   });
 
   const [sortState, setSortState] = useState<SortState>(() => loadSortState());
