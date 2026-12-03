@@ -179,8 +179,15 @@ export function parseProductionOrdersFromCsv(
     const actualShippingDate = parseActualShippingDateCell(rawActualShipping);
     const hasActualShippingMarker = rawActualShipping.length > 0;
 
-    // Keep orders that are either active in production OR have col S shipping info
-    if (rawStatus.toLowerCase() !== 'produkcja' && !hasActualShippingMarker) {
+    const lowerStatus = rawStatus.toLowerCase();
+
+    // Keep orders that are active in production, finished (e.g. awaiting shipment), or have col S shipping info
+    if (
+      lowerStatus !== 'produkcja' &&
+      lowerStatus !== 'zakończone' &&
+      lowerStatus !== 'zakonczone' &&
+      !hasActualShippingMarker
+    ) {
       continue;
     }
 
@@ -319,9 +326,16 @@ export function compareOrderNo(a: string, b: string): number {
  * with direct browser fetch fallback if proxy is unavailable.
  */
 export async function fetchSheetCsv(url: string): Promise<string> {
-  const proxyEndpoint = `/api/csv?url=${encodeURIComponent(url)}`;
+  const cacheBust = Date.now();
+  const proxyEndpoint = `/api/csv?url=${encodeURIComponent(url)}&_t=${cacheBust}`;
   try {
-    const proxyRes = await fetch(proxyEndpoint, { cache: 'no-store' });
+    const proxyRes = await fetch(proxyEndpoint, {
+      cache: 'no-store',
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache',
+      },
+    });
     if (proxyRes.ok) {
       return await proxyRes.text();
     }
@@ -336,8 +350,9 @@ export async function fetchSheetCsv(url: string): Promise<string> {
     }
   }
 
-  const directUrl = normalizeGoogleSheetsUrlClient(url);
-  const directRes = await fetch(directUrl, { cache: 'no-store' });
+  const directUrl = new URL(normalizeGoogleSheetsUrlClient(url));
+  directUrl.searchParams.set('_cb', String(cacheBust));
+  const directRes = await fetch(directUrl.toString(), { cache: 'no-store' });
   if (!directRes.ok) {
     throw new Error(`Nie udało się pobrać arkusza CSV (HTTP ${directRes.status}).`);
   }

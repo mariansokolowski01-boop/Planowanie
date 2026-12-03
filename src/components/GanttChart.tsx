@@ -673,14 +673,14 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                         {searchQuery
                           ? `Brak zleceń pasujących do „${searchQuery}”`
                           : transportEnabled
-                            ? 'Brak zleceń dla wybranego filtra Transport'
+                            ? 'Brak niewysłanych zleceń w widoku Transport'
                             : 'Brak aktywnych zleceń ze statusem „produkcja”'}
                       </p>
                       <p>
                         {searchQuery
                           ? 'Zmień frazę wyszukiwania lub wyczyść filtr, aby zobaczyć wszystkie zlecenia.'
                           : transportEnabled
-                            ? 'Zwiększ liczbę dni wstecz lub wybierz „Pokaż wszystko”.'
+                            ? 'Wszystkie zlecenia mają już wpisaną wysyłkę w kolumnie S lub sprawdź linki do arkuszy.'
                             : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets.'}
                       </p>
                       <div className="pt-1 flex gap-2">

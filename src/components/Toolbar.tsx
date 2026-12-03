@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
 import { Calendar, Database, Eye, EyeOff, Minus, Plus, RefreshCw, Search, X } from 'lucide-react';
-import type { SyncStatus, TimeScaleMode, TransportRangeMode } from '../types/schedule';
+import type { SyncStatus, TimeScaleMode } from '../types/schedule';
 import { SCALE_PRESETS } from '../types/schedule';
 import { formatTimePL } from '../utils/dateUtils';
 
@@ -16,10 +15,6 @@ interface ToolbarProps {
   onSearchChange: (value: string) => void;
   transportEnabled: boolean;
   onToggleTransport: () => void;
-  transportRangeMode: TransportRangeMode;
-  onTransportRangeModeChange: (mode: TransportRangeMode) => void;
-  transportDaysBack: number;
-  onTransportDaysBackChange: (days: number) => void;
   totalOrders: number;
   overdueCount: number;
   hiddenCount: number;
@@ -40,10 +35,6 @@ export function Toolbar({
   onSearchChange,
   transportEnabled,
   onToggleTransport,
-  transportRangeMode,
-  onTransportRangeModeChange,
-  transportDaysBack,
-  onTransportDaysBackChange,
   totalOrders,
   overdueCount,
   hiddenCount,
@@ -51,12 +42,6 @@ export function Toolbar({
   onToggleShowHidden,
   syncStatus,
 }: ToolbarProps) {
-  const [daysInputValue, setDaysInputValue] = useState<string>(() => String(transportDaysBack));
-
-  useEffect(() => {
-    setDaysInputValue(String(transportDaysBack));
-  }, [transportDaysBack]);
-
   const stepScale = (delta: number) => {
     const next = Math.min(1.4, Math.max(0.65, Number((viewScale + delta).toFixed(2))));
     onViewScaleChange(next);
@@ -108,85 +93,23 @@ export function Toolbar({
           )}
         </div>
 
-        {/* Transport checkbox & contextual sub-filters */}
-        <div
-          className={`flex items-center gap-2 h-7 px-2 rounded border transition-colors whitespace-nowrap ${
+        {/* Transport checkbox */}
+        <label
+          title="Pokaż zlecenia w produkcji i zakończone, które nie mają jeszcze wpisu w kolumnie S (do wysłania)"
+          className={`flex items-center gap-1.5 h-7 px-2 rounded border transition-colors whitespace-nowrap text-[11px] font-semibold cursor-pointer ${
             transportEnabled
               ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
               : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
           }`}
         >
-          <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={transportEnabled}
-              onChange={onToggleTransport}
-              className="w-3.5 h-3.5 rounded-xs accent-emerald-700 cursor-pointer"
-            />
-            <span>Transport</span>
-          </label>
-
-          {transportEnabled && (
-            <>
-              <span className="text-emerald-300" aria-hidden="true">|</span>
-
-              <label className="flex items-center gap-1 text-[11px] font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={transportRangeMode === 'all'}
-                  onChange={() => onTransportRangeModeChange('all')}
-                  className="w-3 h-3 rounded-xs accent-emerald-700 cursor-pointer"
-                />
-                <span>Pokaż wszystko</span>
-              </label>
-
-              <div className="flex items-center gap-1 text-[11px] font-medium">
-                <label className="flex items-center gap-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={transportRangeMode === 'days'}
-                    onChange={() => onTransportRangeModeChange('days')}
-                    className="w-3 h-3 rounded-xs accent-emerald-700 cursor-pointer"
-                  />
-                  <span>Pokaż z</span>
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={999}
-                  value={daysInputValue}
-                  onFocus={() => onTransportRangeModeChange('days')}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setDaysInputValue(val);
-                    onTransportRangeModeChange('days');
-                    const trimmed = val.trim();
-                    if (trimmed !== '') {
-                      const parsed = Number(trimmed);
-                      if (!Number.isNaN(parsed) && parsed >= 1) {
-                        onTransportDaysBackChange(Math.min(999, Math.floor(parsed)));
-                      }
-                    }
-                  }}
-                  onBlur={() => {
-                    const trimmed = daysInputValue.trim();
-                    const parsed = Number(trimmed);
-                    if (trimmed === '' || Number.isNaN(parsed) || parsed < 1) {
-                      setDaysInputValue(String(transportDaysBack));
-                    } else {
-                      const clamped = Math.min(999, Math.floor(parsed));
-                      setDaysInputValue(String(clamped));
-                      onTransportDaysBackChange(clamped);
-                    }
-                  }}
-                  aria-label="Liczba dni wstecz dla widoku Transport"
-                  className="w-11 h-5 px-1 text-center text-[11px] font-mono-tabular font-semibold bg-white border border-emerald-400 rounded-xs text-slate-900 focus:outline-none focus:border-emerald-700"
-                />
-                <span>dni</span>
-              </div>
-            </>
-          )}
-        </div>
+          <input
+            type="checkbox"
+            checked={transportEnabled}
+            onChange={onToggleTransport}
+            className="w-3.5 h-3.5 rounded-xs accent-emerald-700 cursor-pointer"
+          />
+          <span>Transport</span>
+        </label>
 
         {hiddenCount > 0 && (
           <button

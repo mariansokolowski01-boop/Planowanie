@@ -13,8 +13,6 @@ export interface SortState {
   direction: SortDirection;
 }
 
-export type TransportRangeMode = 'all' | 'days';
-
 export interface ProductionOrder {
   /** Kolejność wiersza w arkuszu (indeks bazowy) */
   sheetIndex: number;

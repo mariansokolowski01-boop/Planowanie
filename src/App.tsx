@@ -7,7 +7,6 @@ import {
   type SortState,
   type SyncStatus,
   type TimeScaleMode,
-  type TransportRangeMode,
 } from './types/schedule';
 import {
   compareOrderNo,
@@ -30,7 +29,6 @@ const STORAGE_KEYS = {
   VIEW_SCALE: 'st_gantt_view_scale',
   TIME_MODE: 'st_gantt_time_mode',
   HIDDEN_ORDERS: 'st_gantt_hidden_orders',
-  TRANSPORT_DAYS_BACK: 'st_gantt_transport_days_back',
   SORT_STATE: 'st_gantt_sort_state',
 } as const;
 
@@ -144,13 +142,6 @@ export default function App() {
   const [showHidden, setShowHidden] = useState(false);
 
   const [transportEnabled, setTransportEnabled] = useState(false);
-  const [transportRangeMode, setTransportRangeMode] = useState<TransportRangeMode>('days');
-  const [transportDaysBack, setTransportDaysBack] = useState<number>(() => {
-    const raw = localStorage.getItem(STORAGE_KEYS.TRANSPORT_DAYS_BACK);
-    if (raw === null || raw.trim() === '') return 14;
-    const saved = Number(raw);
-    return !Number.isNaN(saved) && saved >= 1 && saved <= 999 ? Math.floor(saved) : 14;
-  });
 
   const [sortState, setSortState] = useState<SortState>(() => loadSortState());
 
@@ -197,11 +188,6 @@ export default function App() {
   const handleViewScaleChange = (scale: number) => {
     setViewScale(scale);
     localStorage.setItem(STORAGE_KEYS.VIEW_SCALE, String(scale));
-  };
-
-  const handleTransportDaysBackChange = (days: number) => {
-    setTransportDaysBack(days);
-    localStorage.setItem(STORAGE_KEYS.TRANSPORT_DAYS_BACK, String(days));
   };
 
   const handleSortChange = (next: SortState) => {
@@ -420,34 +406,24 @@ export default function App() {
     });
   }, []);
 
-  // Orders eligible for current mode (classic "produkcja" vs "Transport")
+  // Orders eligible for current mode:
+  // - Classic view (Transport OFF): active "produkcja" orders
+  // - Transport view (Transport ON): orders with NO shipping info in col S (active production or finished awaiting shipment)
   const modeOrders = useMemo(() => {
     return orders.filter((o) => {
-      const isProd = o.status.trim().toLowerCase() === 'produkcja';
+      const statusLower = o.status.trim().toLowerCase();
+      const isProd = statusLower === 'produkcja';
       if (!transportEnabled) {
         return isProd;
       }
 
-      // Transport mode:
-      // Show active production + shipped orders matching Transport range filter
-      if (transportRangeMode === 'all') {
-        return isProd || o.hasActualShippingMarker;
+      if (o.hasActualShippingMarker) {
+        return false;
       }
 
-      if (isProd) {
-        return true;
-      }
-
-      // "Pokaż z N dni": show shipped orders whose col S date falls within last N days (up to today/future)
-      if (o.actualShippingDate !== null) {
-        const daysAgo = diffDays(o.actualShippingDate, today);
-        return daysAgo <= transportDaysBack;
-      }
-
-      // Shipped without date ("Zakończone"/"wysłane") are treated as completed without date -> hidden in N-days filter
-      return false;
+      return isProd || statusLower === 'zakończone' || statusLower === 'zakonczone';
     });
-  }, [orders, transportEnabled, transportRangeMode, transportDaysBack, today]);
+  }, [orders, transportEnabled]);
 
   const activeHiddenCount = useMemo(() => {
     return modeOrders.filter((o) => hiddenOrderSet.has(o.orderNo)).length;
@@ -517,10 +493,6 @@ export default function App() {
         onSearchChange={setSearchQuery}
         transportEnabled={transportEnabled}
         onToggleTransport={() => setTransportEnabled((v) => !v)}
-        transportRangeMode={transportRangeMode}
-        onTransportRangeModeChange={setTransportRangeMode}
-        transportDaysBack={transportDaysBack}
-        onTransportDaysBackChange={handleTransportDaysBackChange}
         totalOrders={filteredAndSortedOrders.length}
         overdueCount={overdueCount}
         hiddenCount={activeHiddenCount}

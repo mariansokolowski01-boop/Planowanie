@@ -97,13 +97,18 @@ async function startServer() {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15000);
 
-      const response = await fetch(targetUrl, {
+      const upstreamUrl = new URL(targetUrl);
+      upstreamUrl.searchParams.set('_cb', String(Date.now()));
+
+      const response = await fetch(upstreamUrl.toString(), {
         method: 'GET',
         redirect: 'follow',
+        cache: 'no-store',
         signal: controller.signal,
         headers: {
           'Accept': 'text/csv,text/plain;q=0.9,*/*;q=0.8',
-          'Cache-Control': 'no-cache',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
         },
       });
       clearTimeout(timeout);
@@ -130,7 +135,9 @@ async function startServer() {
       }
 
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.status(200).send(text);
     } catch (err) {
       const message =
