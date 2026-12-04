@@ -54,7 +54,9 @@ function loadSortState(): SortState {
       (parsed.field === 'sheet' ||
         parsed.field === 'orderNo' ||
         parsed.field === 'client' ||
-        parsed.field === 'weight') &&
+        parsed.field === 'weight' ||
+        parsed.field === 'endDate' ||
+        parsed.field === 'shippingDate') &&
       (parsed.direction === 'asc' || parsed.direction === 'desc')
     ) {
       return { field: parsed.field, direction: parsed.direction };
@@ -142,6 +144,7 @@ export default function App() {
   const [showHidden, setShowHidden] = useState(false);
 
   const [transportEnabled, setTransportEnabled] = useState(false);
+  const [onlyOverdue, setOnlyOverdue] = useState(false);
 
   const [sortState, setSortState] = useState<SortState>(() => loadSortState());
 
@@ -429,9 +432,9 @@ export default function App() {
     return modeOrders.filter((o) => hiddenOrderSet.has(o.orderNo)).length;
   }, [modeOrders, hiddenOrderSet]);
 
-  const filteredAndSortedOrders = useMemo(() => {
+  const baseFilteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = modeOrders.filter((o) => {
+    return modeOrders.filter((o) => {
       if (!showHidden && hiddenOrderSet.has(o.orderNo)) {
         return false;
       }
@@ -442,6 +445,26 @@ export default function App() {
         o.description.toLowerCase().includes(q)
       );
     });
+  }, [modeOrders, searchQuery, showHidden, hiddenOrderSet]);
+
+  const overdueCount = useMemo(() => {
+    return baseFilteredOrders.filter(
+      (o) =>
+        o.status.trim().toLowerCase() === 'produkcja' &&
+        o.endDate !== null &&
+        diffDays(o.endDate, today) > 0,
+    ).length;
+  }, [baseFilteredOrders, today]);
+
+  const filteredAndSortedOrders = useMemo(() => {
+    const filtered = onlyOverdue
+      ? baseFilteredOrders.filter(
+          (o) =>
+            o.status.trim().toLowerCase() === 'produkcja' &&
+            o.endDate !== null &&
+            diffDays(o.endDate, today) > 0,
+        )
+      : baseFilteredOrders;
 
     if (sortState.field === 'sheet') {
       return filtered;
@@ -466,18 +489,19 @@ export default function App() {
         if (wa !== wb) return (wa - wb) * dir;
         return a.sheetIndex - b.sheetIndex;
       }
+      if (sortState.field === 'endDate' || sortState.field === 'shippingDate') {
+        const da = sortState.field === 'endDate' ? a.endDate : a.shippingDate;
+        const db = sortState.field === 'endDate' ? b.endDate : b.shippingDate;
+        if (da === null && db === null) return a.sheetIndex - b.sheetIndex;
+        if (da === null) return 1; // keep missing dates at bottom
+        if (db === null) return -1;
+        const cmp = diffDays(db, da);
+        if (cmp !== 0) return cmp * dir;
+        return a.sheetIndex - b.sheetIndex;
+      }
       return a.sheetIndex - b.sheetIndex;
     });
-  }, [modeOrders, searchQuery, showHidden, hiddenOrderSet, sortState]);
-
-  const overdueCount = useMemo(() => {
-    return filteredAndSortedOrders.filter(
-      (o) =>
-        o.status.trim().toLowerCase() === 'produkcja' &&
-        o.endDate !== null &&
-        diffDays(o.endDate, today) > 0,
-    ).length;
-  }, [filteredAndSortedOrders, today]);
+  }, [baseFilteredOrders, onlyOverdue, today, sortState]);
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900">
@@ -493,6 +517,10 @@ export default function App() {
         onSearchChange={setSearchQuery}
         transportEnabled={transportEnabled}
         onToggleTransport={() => setTransportEnabled((v) => !v)}
+        onlyOverdue={onlyOverdue}
+        onToggleOnlyOverdue={() => setOnlyOverdue((v) => !v)}
+        sortState={sortState}
+        onSortChange={handleSortChange}
         totalOrders={filteredAndSortedOrders.length}
         overdueCount={overdueCount}
         hiddenCount={activeHiddenCount}
@@ -535,12 +563,14 @@ export default function App() {
         viewScale={viewScale}
         searchQuery={searchQuery}
         transportEnabled={transportEnabled}
+        onlyOverdue={onlyOverdue}
         sortState={sortState}
         onSortChange={handleSortChange}
         isSyncing={syncStatus.isSyncing}
         hiddenOrderSet={hiddenOrderSet}
         onToggleHideOrder={handleToggleHideOrder}
         onClearSearch={() => setSearchQuery('')}
+        onClearOverdue={() => setOnlyOverdue(false)}
         onOpenSources={() => setShowSourcesModal(true)}
       />
 

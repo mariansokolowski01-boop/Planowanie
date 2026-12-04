@@ -5,7 +5,7 @@ export const SCALE_PRESETS = [0.75, 0.85, 1.0, 1.15] as const;
 export const DEFAULT_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1f2-asu4IPQRaHsTB0vTff14_i2pHWK8Z/edit?gid=2039171628#gid=2039171628';
 
-export type SortField = 'sheet' | 'orderNo' | 'client' | 'weight';
+export type SortField = 'sheet' | 'orderNo' | 'client' | 'weight' | 'endDate' | 'shippingDate';
 export type SortDirection = 'asc' | 'desc';
 
 export interface SortState {

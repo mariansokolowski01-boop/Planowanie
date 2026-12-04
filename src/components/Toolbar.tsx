@@ -1,5 +1,17 @@
-import { Calendar, Database, Eye, EyeOff, Minus, Plus, RefreshCw, Search, X } from 'lucide-react';
-import type { SyncStatus, TimeScaleMode } from '../types/schedule';
+import { useEffect, useState } from 'react';
+import {
+  ArrowUpDown,
+  Calendar,
+  Database,
+  Eye,
+  EyeOff,
+  Minus,
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
+import type { SortState, SyncStatus, TimeScaleMode } from '../types/schedule';
 import { SCALE_PRESETS } from '../types/schedule';
 import { formatTimePL } from '../utils/dateUtils';
 
@@ -15,6 +27,10 @@ interface ToolbarProps {
   onSearchChange: (value: string) => void;
   transportEnabled: boolean;
   onToggleTransport: () => void;
+  onlyOverdue: boolean;
+  onToggleOnlyOverdue: () => void;
+  sortState: SortState;
+  onSortChange: (next: SortState) => void;
   totalOrders: number;
   overdueCount: number;
   hiddenCount: number;
@@ -35,6 +51,10 @@ export function Toolbar({
   onSearchChange,
   transportEnabled,
   onToggleTransport,
+  onlyOverdue,
+  onToggleOnlyOverdue,
+  sortState,
+  onSortChange,
   totalOrders,
   overdueCount,
   hiddenCount,
@@ -42,6 +62,46 @@ export function Toolbar({
   onToggleShowHidden,
   syncStatus,
 }: ToolbarProps) {
+  const [sortMenuPos, setSortMenuPos] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!sortMenuPos) return;
+    const close = () => setSortMenuPos(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSortMenuPos(null);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [sortMenuPos]);
+
+  const openDeadlineSortMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (sortMenuPos) {
+      setSortMenuPos(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuW = 240;
+    const left = Math.min(
+      Math.max(8, rect.left),
+      (typeof window !== 'undefined' ? window.innerWidth : 1200) - menuW - 8,
+    );
+    setSortMenuPos({ left, top: rect.bottom + 4 });
+  };
+
+  const deadlineSortLabel =
+    sortState.field === 'endDate'
+      ? `Koniec (H) ${sortState.direction === 'asc' ? '↑' : '↓'}`
+      : sortState.field === 'shippingDate'
+        ? `Wysyłka (R) ${sortState.direction === 'asc' ? '↑' : '↓'}`
+        : 'Sortuj termin';
+
+  const isDeadlineSortActive =
+    sortState.field === 'endDate' || sortState.field === 'shippingDate';
   const stepScale = (delta: number) => {
     const next = Math.min(1.4, Math.max(0.65, Number((viewScale + delta).toFixed(2))));
     onViewScaleChange(next);
@@ -61,12 +121,25 @@ export function Toolbar({
           <span>
             <strong className="font-semibold text-slate-900">{totalOrders}</strong> zleceń
           </span>
-          {overdueCount > 0 && (
+          {(overdueCount > 0 || onlyOverdue) && (
             <>
               <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="text-red-700 font-semibold">
+              <button
+                type="button"
+                onClick={onToggleOnlyOverdue}
+                title={
+                  onlyOverdue
+                    ? 'Kliknij, aby pokazać wszystkie zlecenia'
+                    : 'Kliknij, aby odfiltrować tylko zlecenia po terminie'
+                }
+                className={`h-6 px-1.5 rounded border font-semibold transition-colors cursor-pointer ${
+                  onlyOverdue
+                    ? 'bg-red-600 border-red-700 text-white hover:bg-red-700'
+                    : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+                }`}
+              >
                 {overdueCount} po terminie
-              </span>
+              </button>
             </>
           )}
         </div>
@@ -110,6 +183,22 @@ export function Toolbar({
           />
           <span>Transport</span>
         </label>
+
+        {/* Deadline sorting menu (col. H / col. R) */}
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={openDeadlineSortMenu}
+          title="Sortuj po terminie zakończenia (kol. H) lub wysyłki (kol. R)"
+          className={`h-7 px-2 flex items-center gap-1 text-[11px] font-semibold border rounded transition-colors whitespace-nowrap cursor-pointer ${
+            isDeadlineSortActive
+              ? 'bg-blue-50 border-blue-300 text-blue-900'
+              : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
+          }`}
+        >
+          <ArrowUpDown className={`w-3.5 h-3.5 ${isDeadlineSortActive ? 'text-blue-700' : 'text-slate-500'}`} />
+          <span>{deadlineSortLabel}</span>
+        </button>
 
         {hiddenCount > 0 && (
           <button
@@ -247,6 +336,48 @@ export function Toolbar({
           </span>
         </div>
       </div>
+
+      {sortMenuPos && (
+        <div
+          className="fixed z-50 bg-white border border-slate-300 rounded shadow-lg py-1.5 px-2 w-60 text-xs text-slate-800 space-y-1"
+          style={{ left: sortMenuPos.left, top: sortMenuPos.top }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {(
+            [
+              { label: 'Wg kolejności w arkuszu', field: 'sheet', direction: 'asc' },
+              { label: 'Zakończenie (H): najpilniejsze', field: 'endDate', direction: 'asc' },
+              { label: 'Zakończenie (H): najpóźniejsze', field: 'endDate', direction: 'desc' },
+              { label: 'Wysyłka (R): najpilniejsze', field: 'shippingDate', direction: 'asc' },
+              { label: 'Wysyłka (R): najpóźniejsze', field: 'shippingDate', direction: 'desc' },
+            ] as const
+          ).map((opt) => {
+            const checked =
+              opt.field === 'sheet'
+                ? sortState.field === 'sheet'
+                : sortState.field === opt.field && sortState.direction === opt.direction;
+            return (
+              <label
+                key={`${opt.field}-${opt.direction}`}
+                className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-slate-100 cursor-pointer select-none"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => {
+                    onSortChange({ field: opt.field, direction: opt.direction });
+                    setSortMenuPos(null);
+                  }}
+                  className="w-3.5 h-3.5 rounded-xs accent-slate-900 cursor-pointer"
+                />
+                <span className={checked ? 'font-semibold text-slate-950' : 'text-slate-700'}>
+                  {opt.label}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
     </header>
   );
 }

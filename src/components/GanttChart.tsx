@@ -39,12 +39,14 @@ interface GanttChartProps {
   viewScale: number;
   searchQuery: string;
   transportEnabled: boolean;
+  onlyOverdue: boolean;
   sortState: SortState;
   onSortChange: (next: SortState) => void;
   isSyncing: boolean;
   hiddenOrderSet: Set<string>;
   onToggleHideOrder: (orderNo: string) => void;
   onClearSearch: () => void;
+  onClearOverdue: () => void;
   onOpenSources: () => void;
 }
 
@@ -54,8 +56,10 @@ interface HoveredState {
   y: number;
 }
 
+type ColumnSortField = 'orderNo' | 'client' | 'weight';
+
 interface SortMenuState {
-  field: Exclude<SortField, 'sheet'>;
+  field: ColumnSortField;
   left: number;
   top: number;
 }
@@ -83,12 +87,14 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       viewScale,
       searchQuery,
       transportEnabled,
+      onlyOverdue,
       sortState,
       onSortChange,
       isSyncing,
       hiddenOrderSet,
       onToggleHideOrder,
       onClearSearch,
+      onClearOverdue,
       onOpenSources,
     },
     ref,
@@ -361,7 +367,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
     };
 
     const openSortMenu = (
-      field: Exclude<SortField, 'sheet'>,
+      field: ColumnSortField,
       e: React.MouseEvent<HTMLButtonElement>,
     ) => {
       e.stopPropagation();
@@ -382,7 +388,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       });
     };
 
-    const renderSortIcon = (field: Exclude<SortField, 'sheet'>) => {
+    const renderSortIcon = (field: ColumnSortField) => {
       if (sortState.field !== field) {
         return <ArrowUpDown className="w-3 h-3 text-slate-400" />;
       }
@@ -672,16 +678,20 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       <p className="font-semibold text-slate-900">
                         {searchQuery
                           ? `Brak zleceń pasujących do „${searchQuery}”`
-                          : transportEnabled
-                            ? 'Brak niewysłanych zleceń w widoku Transport'
-                            : 'Brak aktywnych zleceń ze statusem „produkcja”'}
+                          : onlyOverdue
+                            ? 'Brak zleceń po terminie'
+                            : transportEnabled
+                              ? 'Brak niewysłanych zleceń w widoku Transport'
+                              : 'Brak aktywnych zleceń ze statusem „produkcja”'}
                       </p>
                       <p>
                         {searchQuery
                           ? 'Zmień frazę wyszukiwania lub wyczyść filtr, aby zobaczyć wszystkie zlecenia.'
-                          : transportEnabled
-                            ? 'Wszystkie zlecenia mają już wpisaną wysyłkę w kolumnie S lub sprawdź linki do arkuszy.'
-                            : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets.'}
+                          : onlyOverdue
+                            ? 'Wyłącz filtr „po terminie”, aby zobaczyć wszystkie zlecenia.'
+                            : transportEnabled
+                              ? 'Wszystkie zlecenia mają już wpisaną wysyłkę w kolumnie S lub sprawdź linki do arkuszy.'
+                              : 'Sprawdź skonfigurowane linki do arkuszy Google Sheets.'}
                       </p>
                       <div className="pt-1 flex gap-2">
                         {searchQuery ? (
@@ -691,6 +701,14 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                             className="px-3 py-1.5 bg-slate-900 text-white font-semibold rounded cursor-pointer"
                           >
                             Wyczyść filtr
+                          </button>
+                        ) : onlyOverdue ? (
+                          <button
+                            type="button"
+                            onClick={onClearOverdue}
+                            className="px-3 py-1.5 bg-slate-900 text-white font-semibold rounded cursor-pointer"
+                          >
+                            Pokaż wszystkie
                           </button>
                         ) : (
                           <button
