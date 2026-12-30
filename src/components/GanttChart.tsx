@@ -1066,8 +1066,10 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                   );
                 })}
 
-                  {/* Grand total row at the bottom (always shown in default sheet order; controlled by "Waga" checkbox for other non-client sorts) */}
+                  {/* Grand total row at the bottom (always shown in sheet order and deadline sorts; controlled by "Waga" checkbox for other non-client sorts) */}
                   {(sortState.field === 'sheet' ||
+                    sortState.field === 'endDate' ||
+                    sortState.field === 'shippingDate' ||
                     (showWeightSummary && sortState.field !== 'client')) && (
                     <div
                       className="sticky bottom-0 z-[25] flex items-stretch border-t-2 border-slate-400 border-b border-slate-300 bg-slate-100 select-none shadow-[0_-1px_3px_rgba(15,23,42,0.08)]"

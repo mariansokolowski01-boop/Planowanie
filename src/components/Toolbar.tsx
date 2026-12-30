@@ -125,7 +125,9 @@ export function Toolbar({
           <span>
             <strong className="font-semibold text-slate-900">{totalOrders}</strong> zleceń
           </span>
-          {sortState.field !== 'sheet' && (
+          {sortState.field !== 'sheet' &&
+            sortState.field !== 'endDate' &&
+            sortState.field !== 'shippingDate' && (
             <>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <label
