@@ -30,6 +30,7 @@ const STORAGE_KEYS = {
   TIME_MODE: 'st_gantt_time_mode',
   HIDDEN_ORDERS: 'st_gantt_hidden_orders',
   SORT_STATE: 'st_gantt_sort_state',
+  SHOW_WEIGHT_SUMMARY: 'st_gantt_show_weight_summary',
 } as const;
 
 const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
@@ -145,6 +146,9 @@ export default function App() {
 
   const [transportEnabled, setTransportEnabled] = useState(false);
   const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [showWeightSummary, setShowWeightSummary] = useState<boolean>(() => {
+    return localStorage.getItem(STORAGE_KEYS.SHOW_WEIGHT_SUMMARY) === 'true';
+  });
 
   const [sortState, setSortState] = useState<SortState>(() => loadSortState());
 
@@ -519,6 +523,14 @@ export default function App() {
         onToggleTransport={() => setTransportEnabled((v) => !v)}
         onlyOverdue={onlyOverdue}
         onToggleOnlyOverdue={() => setOnlyOverdue((v) => !v)}
+        showWeightSummary={showWeightSummary}
+        onToggleShowWeightSummary={() =>
+          setShowWeightSummary((prev) => {
+            const next = !prev;
+            localStorage.setItem(STORAGE_KEYS.SHOW_WEIGHT_SUMMARY, String(next));
+            return next;
+          })
+        }
         sortState={sortState}
         onSortChange={handleSortChange}
         totalOrders={filteredAndSortedOrders.length}
@@ -564,6 +576,7 @@ export default function App() {
         searchQuery={searchQuery}
         transportEnabled={transportEnabled}
         onlyOverdue={onlyOverdue}
+        showWeightSummary={showWeightSummary}
         sortState={sortState}
         onSortChange={handleSortChange}
         isSyncing={syncStatus.isSyncing}

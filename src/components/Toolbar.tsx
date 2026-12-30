@@ -29,6 +29,8 @@ interface ToolbarProps {
   onToggleTransport: () => void;
   onlyOverdue: boolean;
   onToggleOnlyOverdue: () => void;
+  showWeightSummary: boolean;
+  onToggleShowWeightSummary: () => void;
   sortState: SortState;
   onSortChange: (next: SortState) => void;
   totalOrders: number;
@@ -53,6 +55,8 @@ export function Toolbar({
   onToggleTransport,
   onlyOverdue,
   onToggleOnlyOverdue,
+  showWeightSummary,
+  onToggleShowWeightSummary,
   sortState,
   onSortChange,
   totalOrders,
@@ -121,6 +125,27 @@ export function Toolbar({
           <span>
             <strong className="font-semibold text-slate-900">{totalOrders}</strong> zleceń
           </span>
+          {sortState.field !== 'sheet' && (
+            <>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <label
+                title="Pokaż lub ukryj podsumowanie wagi (razem na dole lub osobno dla każdego klienta przy sortowaniu wg Nazwy firmy)"
+                className={`flex items-center gap-1 h-6 px-1.5 rounded border font-sans font-semibold transition-colors cursor-pointer ${
+                  showWeightSummary
+                    ? 'bg-blue-50 border-blue-300 text-blue-950'
+                    : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={showWeightSummary}
+                  onChange={onToggleShowWeightSummary}
+                  className="w-3 h-3 rounded-xs accent-blue-700 cursor-pointer"
+                />
+                <span>Waga</span>
+              </label>
+            </>
+          )}
           {(overdueCount > 0 || onlyOverdue) && (
             <>
               <span className="text-slate-300" aria-hidden="true">·</span>

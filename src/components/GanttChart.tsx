@@ -41,6 +41,7 @@ interface GanttChartProps {
   searchQuery: string;
   transportEnabled: boolean;
   onlyOverdue: boolean;
+  showWeightSummary: boolean;
   sortState: SortState;
   onSortChange: (next: SortState) => void;
   isSyncing: boolean;
@@ -89,6 +90,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
       searchQuery,
       transportEnabled,
       onlyOverdue,
+      showWeightSummary,
       sortState,
       onSortChange,
       isSyncing,
@@ -840,7 +842,7 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       : 'bg-emerald-600 border-emerald-800 text-white';
 
                   const clientSubtotal =
-                    sortState.field === 'client'
+                    showWeightSummary && sortState.field === 'client'
                       ? clientSubtotalsByEndIdx.get(rowIdx)
                       : undefined;
 
@@ -1064,8 +1066,9 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                   );
                 })}
 
-                  {/* Grand total row at the bottom (shown for all sort modes except per-client grouping) */}
-                  {sortState.field !== 'client' && (
+                  {/* Grand total row at the bottom (always shown in default sheet order; controlled by "Waga" checkbox for other non-client sorts) */}
+                  {(sortState.field === 'sheet' ||
+                    (showWeightSummary && sortState.field !== 'client')) && (
                     <div
                       className="sticky bottom-0 z-[25] flex items-stretch border-t-2 border-slate-400 border-b border-slate-300 bg-slate-100 select-none shadow-[0_-1px_3px_rgba(15,23,42,0.08)]"
                       style={{ height: Math.max(22, rowHeight) }}
