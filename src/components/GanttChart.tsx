@@ -1,4 +1,5 @@
 import {
+  Fragment,
   forwardRef,
   useImperativeHandle,
   useMemo,
@@ -305,6 +306,56 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
         weekSpans: weeks,
       };
     }, [orders, today, timeMode]);
+
+    // Weight totals: grand total (for non-client sorting) and per-client subtotals (when sorted by "Nazwa firmy")
+    const { totalWeightKg, totalHasWeight, clientSubtotalsByEndIdx } = useMemo(() => {
+      let sum = 0;
+      let hasAny = false;
+
+      const byEndIdx = new Map<
+        number,
+        { client: string; count: number; weightKg: number; hasWeight: boolean }
+      >();
+
+      let groupStart = 0;
+      let groupSum = 0;
+      let groupHasWeight = false;
+
+      for (let i = 0; i < orders.length; i++) {
+        const order = orders[i];
+        if (order.weightKg !== null) {
+          sum += order.weightKg;
+          hasAny = true;
+          groupSum += order.weightKg;
+          groupHasWeight = true;
+        }
+
+        if (sortState.field === 'client') {
+          const next = orders[i + 1];
+          const isGroupEnd =
+            !next ||
+            order.client.localeCompare(next.client, 'pl', { sensitivity: 'base' }) !== 0;
+
+          if (isGroupEnd) {
+            byEndIdx.set(i, {
+              client: order.client,
+              count: i - groupStart + 1,
+              weightKg: Math.round(groupSum * 100) / 100,
+              hasWeight: groupHasWeight,
+            });
+            groupStart = i + 1;
+            groupSum = 0;
+            groupHasWeight = false;
+          }
+        }
+      }
+
+      return {
+        totalWeightKg: Math.round(sum * 100) / 100,
+        totalHasWeight: hasAny,
+        clientSubtotalsByEndIdx: byEndIdx,
+      };
+    }, [orders, sortState.field]);
 
     const timelineWidth = totalDays * dayPx;
     const todayDayIndex = diffDays(rangeStart, today);
@@ -724,7 +775,8 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                   </div>
                 )
               ) : (
-                orders.map((order, rowIdx) => {
+                <>
+                  {orders.map((order, rowIdx) => {
                   const isEven = rowIdx % 2 === 0;
                   const rowBgClass = isEven ? 'bg-white' : 'bg-slate-50';
                   const isHidden = hiddenOrderSet.has(order.orderNo);
@@ -787,165 +839,288 @@ export const GanttChart = forwardRef<GanttChartHandle, GanttChartProps>(
                       ? 'bg-red-600 border-red-800 text-white'
                       : 'bg-emerald-600 border-emerald-800 text-white';
 
+                  const clientSubtotal =
+                    sortState.field === 'client'
+                      ? clientSubtotalsByEndIdx.get(rowIdx)
+                      : undefined;
+
                   return (
-                    <div
-                      key={`${order.sourceLabel}-${order.orderNo}-${rowIdx}`}
-                      onPointerDown={handleRowPointerDown}
-                      onPointerMove={(e) => handlePointerMove(order, e)}
-                      onPointerLeave={() => setHovered(null)}
-                      onPointerUp={(e) => handleRowTap(order, e)}
-                      className={`group flex items-stretch border-b border-slate-200/90 hover:bg-blue-50/50 transition-colors ${
-                        isHidden ? 'opacity-55' : ''
-                      }`}
-                      style={{ height: rowHeight }}
-                    >
-                      {/* LEFT STICKY COLUMNS */}
+                    <Fragment key={`${order.sourceLabel}-${order.orderNo}-${rowIdx}`}>
                       <div
-                        className={`sticky left-0 z-20 flex items-stretch shrink-0 border-r-2 border-slate-300 ${rowBgClass} group-hover:bg-blue-50 transition-colors`}
-                        style={{ width: leftPaneWidth, fontSize }}
+                        onPointerDown={handleRowPointerDown}
+                        onPointerMove={(e) => handlePointerMove(order, e)}
+                        onPointerLeave={() => setHovered(null)}
+                        onPointerUp={(e) => handleRowTap(order, e)}
+                        className={`group flex items-stretch border-b border-slate-200/90 hover:bg-blue-50/50 transition-colors ${
+                          isHidden ? 'opacity-55' : ''
+                        }`}
+                        style={{ height: rowHeight }}
                       >
-                        {/* Nr Zlecenia ST */}
+                        {/* LEFT STICKY COLUMNS */}
                         <div
-                          className="px-1.5 sm:px-2 flex items-center border-r border-slate-200 font-mono-tabular font-bold text-slate-900 truncate"
-                          style={{ width: colStW }}
+                          className={`sticky left-0 z-20 flex items-stretch shrink-0 border-r-2 border-slate-300 ${rowBgClass} group-hover:bg-blue-50 transition-colors`}
+                          style={{ width: leftPaneWidth, fontSize }}
                         >
-                          <span className="truncate">{order.orderNo}</span>
+                          {/* Nr Zlecenia ST */}
+                          <div
+                            className="px-1.5 sm:px-2 flex items-center border-r border-slate-200 font-mono-tabular font-bold text-slate-900 truncate"
+                            style={{ width: colStW }}
+                          >
+                            <span className="truncate">{order.orderNo}</span>
+                          </div>
+
+                          {/* Nazwa firmy */}
+                          <div
+                            className="px-1.5 sm:px-2 flex items-center border-r border-slate-200 text-slate-700 truncate"
+                            style={{ width: colClientW }}
+                          >
+                            <span className="truncate">{order.client}</span>
+                          </div>
+
+                          {/* Waga (kol. L) */}
+                          <div
+                            className="px-1.5 flex items-center justify-end border-r border-slate-200 font-mono-tabular text-slate-700 truncate"
+                            style={{ width: colWeightW, fontSize: smallFontSize }}
+                          >
+                            <span className="truncate">
+                              {formatWeightKgPL(order.weightKg, order.rawWeight)}
+                            </span>
+                          </div>
+
+                          {/* Ukryj zlecenie (checkbox) */}
+                          <div
+                            className="flex items-center justify-center shrink-0"
+                            style={{ width: colHideW }}
+                            onPointerMove={(e) => e.stopPropagation()}
+                            onPointerUp={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isHidden}
+                              onChange={() => onToggleHideOrder(order.orderNo)}
+                              aria-label={
+                                isHidden
+                                  ? `Przywróć zlecenie ${order.orderNo}`
+                                  : `Ukryj zlecenie ${order.orderNo}`
+                              }
+                              title={
+                                isHidden
+                                  ? 'Odznacz, aby przywrócić zlecenie na wykres'
+                                  : 'Zaznacz, aby ukryć zlecenie na wykresie'
+                              }
+                              className="w-3.5 h-3.5 rounded-xs border-slate-400 accent-slate-800 cursor-pointer"
+                            />
+                          </div>
                         </div>
 
-                        {/* Nazwa firmy */}
+                        {/* TIMELINE CANVAS FOR THIS ROW */}
                         <div
-                          className="px-1.5 sm:px-2 flex items-center border-r border-slate-200 text-slate-700 truncate"
-                          style={{ width: colClientW }}
+                          className="relative shrink-0"
+                          style={{ width: timelineWidth, height: rowHeight }}
                         >
-                          <span className="truncate">{order.client}</span>
+                          {/* Missing dates badge */}
+                          {!hasDates && (
+                            <div
+                              className="absolute top-1/2 -translate-y-1/2 flex items-center gap-1.5 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xs font-medium whitespace-nowrap z-10"
+                              style={{
+                                left: Math.max(8, todayLineX - 80),
+                                fontSize: smallFontSize,
+                              }}
+                            >
+                              <span>Brak daty</span>
+                              <span className="text-amber-700/80 font-mono-tabular">
+                                ({!order.startDate ? 'brak kol. G' : 'brak kol. H'})
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Gantt bar */}
+                          {hasDates && (
+                            <div
+                              className={`absolute top-1/2 -translate-y-1/2 rounded-[2px] border flex items-center px-1.5 overflow-hidden select-none z-10 shadow-2xs ${barColorClass} ${
+                                isInverted ? 'bar-inverted-hatch' : ''
+                              }`}
+                              style={{
+                                left: barLeftPx,
+                                width: barWidthPx,
+                                height: barHeight,
+                                fontSize: smallFontSize,
+                              }}
+                            >
+                              <span className="truncate font-semibold leading-none tracking-tight">
+                                {isInverted ? '(!) ' : ''}
+                                {order.orderNo}
+                                {barWidthPx > 140 ? ` · ${order.client}` : ''}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Shipping diamond + inline label on timeline */}
+                          {shippingX !== null && (
+                            <div
+                              className="absolute top-1/2 -translate-y-1/2 flex items-center z-[12] pointer-events-none"
+                              style={{ left: shippingX - diamondSize / 2 }}
+                            >
+                              {showActualDateDiamond || showActualMarkerWithoutDate ? (
+                                <>
+                                  <div
+                                    className="rotate-45 bg-emerald-500 border border-emerald-950 shrink-0"
+                                    style={{
+                                      width: diamondSize,
+                                      height: diamondSize,
+                                    }}
+                                  />
+                                  <span
+                                    className="ml-1.5 font-mono-tabular font-semibold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded-xs leading-tight whitespace-nowrap"
+                                    style={{ fontSize: Math.max(8, smallFontSize - 1) }}
+                                  >
+                                    {showActualDateDiamond
+                                      ? `Wysłano: ${formatShortDatePL(order.actualShippingDate)}`
+                                      : 'Wysłano (brak daty)'}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <div
+                                    className="rotate-45 bg-amber-400 border border-amber-900 shrink-0"
+                                    style={{
+                                      width: diamondSize,
+                                      height: diamondSize,
+                                    }}
+                                  />
+                                  <span
+                                    className="ml-1.5 font-mono-tabular font-semibold text-amber-950 bg-amber-50/90 border border-amber-300/80 px-1 rounded-xs leading-tight whitespace-nowrap"
+                                    style={{ fontSize: Math.max(8, smallFontSize - 1) }}
+                                  >
+                                    Wysyłka: {formatShortDatePL(order.shippingDate)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Per-client subtotal row when sorted by "Nazwa firmy" */}
+                      {clientSubtotal && (
+                        <div
+                          className="flex items-stretch border-t border-blue-200/90 border-b-2 border-b-slate-300 bg-blue-50/60 select-none"
+                          style={{ height: rowHeight }}
+                          onPointerEnter={() => setHovered(null)}
+                        >
+                          <div
+                            className="sticky left-0 z-20 flex items-stretch shrink-0 border-r-2 border-slate-300 bg-blue-50"
+                            style={{ width: leftPaneWidth, fontSize: smallFontSize }}
+                          >
+                            <div
+                              className="px-1.5 sm:px-2 flex items-center justify-between gap-1.5 border-r border-blue-200 min-w-0"
+                              style={{ width: colStW + colClientW }}
+                              title={`Suma dla klienta ${clientSubtotal.client}: ${formatOrdersCountPL(clientSubtotal.count)}${
+                                clientSubtotal.hasWeight
+                                  ? ` · ${formatWeightKgPL(clientSubtotal.weightKg)} (${formatTonnesPL(clientSubtotal.weightKg)})`
+                                  : ''
+                              }`}
+                            >
+                              <span className="truncate font-semibold text-blue-950">
+                                Suma: {clientSubtotal.client}{' '}
+                                <span className="font-normal text-blue-800/80 font-mono-tabular">
+                                  ({clientSubtotal.count})
+                                </span>
+                              </span>
+                              {clientSubtotal.hasWeight && (
+                                <span className="hidden sm:inline shrink-0 font-mono-tabular font-medium text-blue-800">
+                                  {formatTonnesPL(clientSubtotal.weightKg)}
+                                </span>
+                              )}
+                            </div>
+
+                            <div
+                              className="px-1.5 flex items-center justify-end border-r border-blue-200 font-mono-tabular font-bold text-blue-950 truncate"
+                              style={{ width: colWeightW, fontSize: smallFontSize }}
+                              title={
+                                clientSubtotal.hasWeight
+                                  ? `${formatWeightKgPL(clientSubtotal.weightKg)} (${formatTonnesPL(clientSubtotal.weightKg)})`
+                                  : 'Brak podanej wagi'
+                              }
+                            >
+                              <span className="truncate">
+                                {clientSubtotal.hasWeight
+                                  ? formatWeightKgPL(clientSubtotal.weightKg)
+                                  : '—'}
+                              </span>
+                            </div>
+
+                            <div className="shrink-0" style={{ width: colHideW }} />
+                          </div>
+
+                          <div
+                            className="relative shrink-0"
+                            style={{ width: timelineWidth, height: rowHeight }}
+                          />
+                        </div>
+                      )}
+                    </Fragment>
+                  );
+                })}
+
+                  {/* Grand total row at the bottom (shown for all sort modes except per-client grouping) */}
+                  {sortState.field !== 'client' && (
+                    <div
+                      className="sticky bottom-0 z-[25] flex items-stretch border-t-2 border-slate-400 border-b border-slate-300 bg-slate-100 select-none shadow-[0_-1px_3px_rgba(15,23,42,0.08)]"
+                      style={{ height: Math.max(22, rowHeight) }}
+                      onPointerEnter={() => setHovered(null)}
+                    >
+                      <div
+                        className="sticky left-0 z-30 flex items-stretch shrink-0 border-r-2 border-slate-300 bg-slate-100"
+                        style={{ width: leftPaneWidth, fontSize: smallFontSize }}
+                      >
+                        <div
+                          className="px-1.5 sm:px-2 flex items-center justify-between gap-1.5 border-r border-slate-300 min-w-0"
+                          style={{ width: colStW + colClientW }}
+                          title={`Łącznie ${formatOrdersCountPL(orders.length)}${
+                            totalHasWeight
+                              ? ` · ${formatWeightKgPL(totalWeightKg)} (${formatTonnesPL(totalWeightKg)})`
+                              : ''
+                          }`}
+                        >
+                          <span className="truncate font-bold uppercase tracking-tight text-slate-900">
+                            Razem{' '}
+                            <span className="font-semibold normal-case text-slate-600 font-mono-tabular">
+                              ({formatOrdersCountPL(orders.length)})
+                            </span>
+                          </span>
+                          {totalHasWeight && (
+                            <span className="hidden sm:inline shrink-0 font-mono-tabular font-semibold text-slate-700">
+                              {formatTonnesPL(totalWeightKg)}
+                            </span>
+                          )}
                         </div>
 
-                        {/* Waga (kol. L) */}
                         <div
-                          className="px-1.5 flex items-center justify-end border-r border-slate-200 font-mono-tabular text-slate-700 truncate"
+                          className="px-1.5 flex items-center justify-end border-r border-slate-300 font-mono-tabular font-bold text-slate-950 truncate"
                           style={{ width: colWeightW, fontSize: smallFontSize }}
+                          title={
+                            totalHasWeight
+                              ? `Łącznie: ${formatWeightKgPL(totalWeightKg)} (${formatTonnesPL(totalWeightKg)})`
+                              : 'Brak podanej wagi'
+                          }
                         >
                           <span className="truncate">
-                            {formatWeightKgPL(order.weightKg, order.rawWeight)}
+                            {totalHasWeight ? formatWeightKgPL(totalWeightKg) : '—'}
                           </span>
                         </div>
 
-                        {/* Ukryj zlecenie (checkbox) */}
-                        <div
-                          className="flex items-center justify-center shrink-0"
-                          style={{ width: colHideW }}
-                          onPointerMove={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isHidden}
-                            onChange={() => onToggleHideOrder(order.orderNo)}
-                            aria-label={
-                              isHidden
-                                ? `Przywróć zlecenie ${order.orderNo}`
-                                : `Ukryj zlecenie ${order.orderNo}`
-                            }
-                            title={
-                              isHidden
-                                ? 'Odznacz, aby przywrócić zlecenie na wykres'
-                                : 'Zaznacz, aby ukryć zlecenie na wykresie'
-                            }
-                            className="w-3.5 h-3.5 rounded-xs border-slate-400 accent-slate-800 cursor-pointer"
-                          />
-                        </div>
+                        <div className="shrink-0" style={{ width: colHideW }} />
                       </div>
 
-                      {/* TIMELINE CANVAS FOR THIS ROW */}
                       <div
-                        className="relative shrink-0"
-                        style={{ width: timelineWidth, height: rowHeight }}
-                      >
-                        {/* Missing dates badge */}
-                        {!hasDates && (
-                          <div
-                            className="absolute top-1/2 -translate-y-1/2 flex items-center gap-1.5 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xs font-medium whitespace-nowrap z-10"
-                            style={{
-                              left: Math.max(8, todayLineX - 80),
-                              fontSize: smallFontSize,
-                            }}
-                          >
-                            <span>Brak daty</span>
-                            <span className="text-amber-700/80 font-mono-tabular">
-                              ({!order.startDate ? 'brak kol. G' : 'brak kol. H'})
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Gantt bar */}
-                        {hasDates && (
-                          <div
-                            className={`absolute top-1/2 -translate-y-1/2 rounded-[2px] border flex items-center px-1.5 overflow-hidden select-none z-10 shadow-2xs ${barColorClass} ${
-                              isInverted ? 'bar-inverted-hatch' : ''
-                            }`}
-                            style={{
-                              left: barLeftPx,
-                              width: barWidthPx,
-                              height: barHeight,
-                              fontSize: smallFontSize,
-                            }}
-                          >
-                            <span className="truncate font-semibold leading-none tracking-tight">
-                              {isInverted ? '(!) ' : ''}
-                              {order.orderNo}
-                              {barWidthPx > 140 ? ` · ${order.client}` : ''}
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Shipping diamond + inline label on timeline */}
-                        {shippingX !== null && (
-                          <div
-                            className="absolute top-1/2 -translate-y-1/2 flex items-center z-[12] pointer-events-none"
-                            style={{ left: shippingX - diamondSize / 2 }}
-                          >
-                            {showActualDateDiamond || showActualMarkerWithoutDate ? (
-                              <>
-                                <div
-                                  className="rotate-45 bg-emerald-500 border border-emerald-950 shrink-0"
-                                  style={{
-                                    width: diamondSize,
-                                    height: diamondSize,
-                                  }}
-                                />
-                                <span
-                                  className="ml-1.5 font-mono-tabular font-semibold text-emerald-950 bg-emerald-50/95 border border-emerald-400 px-1 rounded-xs leading-tight whitespace-nowrap"
-                                  style={{ fontSize: Math.max(8, smallFontSize - 1) }}
-                                >
-                                  {showActualDateDiamond
-                                    ? `Wysłano: ${formatShortDatePL(order.actualShippingDate)}`
-                                    : 'Wysłano (brak daty)'}
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <div
-                                  className="rotate-45 bg-amber-400 border border-amber-900 shrink-0"
-                                  style={{
-                                    width: diamondSize,
-                                    height: diamondSize,
-                                  }}
-                                />
-                                <span
-                                  className="ml-1.5 font-mono-tabular font-semibold text-amber-950 bg-amber-50/90 border border-amber-300/80 px-1 rounded-xs leading-tight whitespace-nowrap"
-                                  style={{ fontSize: Math.max(8, smallFontSize - 1) }}
-                                >
-                                  Wysyłka: {formatShortDatePL(order.shippingDate)}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                        className="relative shrink-0 bg-slate-100/85"
+                        style={{ width: timelineWidth, height: Math.max(22, rowHeight) }}
+                      />
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1287,4 +1462,23 @@ function OrderDetailSheet({
       </div>
     </div>
   );
+}
+
+function formatTonnesPL(weightKg: number): string {
+  const tonnes = weightKg / 1000;
+  return `${tonnes.toLocaleString('pl-PL', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} t`;
+}
+
+function formatOrdersCountPL(count: number): string {
+  const abs = Math.abs(count);
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (abs === 1) return '1 zlecenie';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return `${count} zlecenia`;
+  }
+  return `${count} zleceń`;
 }
